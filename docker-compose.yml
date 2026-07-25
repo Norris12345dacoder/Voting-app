@@ -1,0 +1,30 @@
+services:
+  mariadb:
+    image: mariadb:11.4
+    container_name: voting_mariadb
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: rootpassword
+      MARIADB_DATABASE: voting_app
+      MARIADB_USER: voting_user
+      MARIADB_PASSWORD: voting_pass
+    ports:
+      - "3306:3306"
+    volumes:
+      - mariadb_data:/var/lib/mysql
+
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin:5
+    container_name: voting_phpmyadmin
+    restart: unless-stopped
+    depends_on:
+      - mariadb
+    environment:
+      PMA_HOST: mariadb
+      PMA_PORT: 3306
+      PMA_ARBITRARY: 0
+    ports:
+      - "8080:80"
+
+volumes:
+  mariadb_data:

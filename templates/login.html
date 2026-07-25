@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Login - Student Election{% endblock %}
+{% block body %}
+<div class="auth-shell">
+    <div class="auth-stage">
+        <section class="auth-showcase reveal-card">
+            <span class="eyebrow">Student Election</span>
+            <h1>Vote with clarity, not guesswork.</h1>
+            <p>Review every chairperson candidate, compare campaign plans, and submit one secure ballot from a focused portal built for speed.</p>
+            <div class="showcase-points">
+                <div class="feature-card floating-card delay-1">
+                    <strong>Candidate profiles</strong>
+                    <p>See academics, achievements, and committee members at a glance.</p>
+                </div>
+                <div class="feature-card floating-card delay-2">
+                    <strong>Plan viewer</strong>
+                    <p>Open visual campaign pages without leaving the app.</p>
+                </div>
+            </div>
+        </section>
+
+        <div class="auth-card reveal-card">
+            <span class="eyebrow">Voter Access</span>
+            <h1>Student Election Login</h1>
+            <p>Enter your student ID and password to continue.</p>
+            {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+            <form method="post" class="stacked-form">
+                <label for="sid">Student ID</label>
+                <input id="sid" name="sid" type="text" placeholder="S1001" required>
+
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password" placeholder="student123" required>
+
+                <button type="submit" class="primary-btn">Log In</button>
+            </form>
+            <div class="hint-box">Demo voter password: <strong>student123</strong></div>
+            <a class="text-link" href="{{ url_for('admin_login') }}">Admin login</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

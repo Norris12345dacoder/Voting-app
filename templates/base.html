@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Student Election{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+</head>
+<body class="{% block body_class %}theme-default{% endblock %}">
+    <div class="app-backdrop" aria-hidden="true">
+        <span class="backdrop-orb orb-one"></span>
+        <span class="backdrop-orb orb-two"></span>
+        <span class="backdrop-orb orb-three"></span>
+        <span class="backdrop-grid"></span>
+    </div>
+    <div class="app-layer">
+        {% block body %}{% endblock %}
+    </div>
+</body>
+</html>

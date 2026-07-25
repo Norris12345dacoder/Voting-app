@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Database Status - Student Election{% endblock %}
+{% block body %}
+<div class="auth-shell">
+    <div class="auth-stage single-column">
+        <div class="auth-card reveal-card">
+            <span class="eyebrow">Connection Status</span>
+            <h1>Database Not Ready</h1>
+            <p>
+                The Flask app is reachable, but MariaDB is not responding at
+                <strong>{{ db_host }}:{{ db_port }}</strong> for database <strong>{{ db_name }}</strong>.
+            </p>
+            {% if db_available is defined and db_available %}
+            <div class="alert success">MariaDB is reachable now. Refresh the app page.</div>
+            {% else %}
+            <div class="alert error">Start MariaDB before using the login and voting pages.</div>
+            {% endif %}
+            <p>Use this page to verify the database connection:</p>
+            <a class="text-link" href="{{ url_for('database_status') }}">Refresh database status</a>
+            <p class="hint-box">
+                If you are using Docker, run <strong>docker compose up -d</strong> first.
+                Then open phpMyAdmin at <strong>http://127.0.0.1:8080</strong>.
+            </p>
+        </div>
+    </div>
+</div>
+{% endblock %}

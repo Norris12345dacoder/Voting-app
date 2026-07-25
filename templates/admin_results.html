@@ -1,0 +1,252 @@
+{% extends "base.html" %}
+{% block title %}Admin Results - Student Election{% endblock %}
+{% block body %}
+<nav class="topbar">
+    <div class="brand"><span class="brand-mark">AI</span><span>Admin Dashboard</span></div>
+    <div class="nav-links">
+        <span class="nav-user">{{ admin_username }}</span>
+        <a class="nav-link current" href="{{ url_for('admin_results') }}">Live Results</a>
+        <a class="nav-link" href="{{ url_for('logout') }}">Logout</a>
+    </div>
+</nav>
+
+<main class="page-wrap page-stack">
+    <section class="panel dashboard-shell reveal-card">
+        <div class="results-header">
+            <div>
+                <span class="eyebrow">Election Control Room</span>
+                <h2>Live Voting Scores</h2>
+                <p>Results are visible during and after voting.</p>
+            </div>
+            <div class="results-actions">
+                <a class="secondary-btn" href="{{ url_for('export_results') }}">Download CSV</a>
+                <form method="post" action="{{ url_for('toggle_voting') }}">
+                    <button type="submit" class="secondary-btn">{% if voting_open %}Close Voting{% else %}Open Voting{% endif %}</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="assistant-panel">
+            <div class="assistant-header">
+                <div>
+                    <h3>AI SQL Assistant</h3>
+                    <p>Type what you want to find from the database, and the assistant will generate a read-only SQL query and run it.</p>
+                </div>
+                <span class="assistant-badge">SELECT only</span>
+            </div>
+
+            <div class="assistant-stage robot-idle" id="assistantStage">
+                <div class="assistant-robot" aria-hidden="true">
+                    <div class="robot-antenna"></div>
+                    <div class="robot-head">
+                        <div class="robot-face">
+                            <span class="robot-eye robot-eye-left"></span>
+                            <span class="robot-eye robot-eye-right"></span>
+                            <span class="robot-mouth"></span>
+                        </div>
+                    </div>
+                    <div class="robot-body">
+                        <span class="robot-core"></span>
+                    </div>
+                </div>
+                <div class="assistant-stage-copy">
+                    <strong id="assistantMoodLabel">Ready to help with election data.</strong>
+                    <p id="assistantMoodText">Ask about turnout, results, voters, committees, or other election records.</p>
+                </div>
+            </div>
+
+            <form id="sql-assistant-form" class="assistant-form">
+                <label for="assistant-prompt">Ask the database</label>
+                <textarea id="assistant-prompt" name="prompt" rows="4" placeholder="Example: Show all voters who have not voted yet"></textarea>
+                <div class="assistant-actions">
+                    <button type="submit" class="primary-btn">Generate SQL and Run</button>
+                    <span class="assistant-help">Try: turnout, voter list, candidate results, committee members, admins</span>
+                </div>
+                <div class="assistant-prompt-chips">
+                    <button type="button" class="prompt-chip" data-prompt="Show each candidate and total votes, highest first.">Candidate ranking</button>
+                    <button type="button" class="prompt-chip" data-prompt="Which voters have not voted yet? Show sid, name, class, and class_no.">Non-voters</button>
+                    <button type="button" class="prompt-chip" data-prompt="Show turnout summary with total voters, voted count, and turnout percentage.">Turnout summary</button>
+                    <button type="button" class="prompt-chip" data-prompt="List committee members for each candidate with candidate name, student_name, and role.">Committee list</button>
+                </div>
+            </form>
+
+            <div id="assistant-message" class="alert" hidden></div>
+
+            <div id="assistant-output" class="assistant-output" hidden>
+                <div class="assistant-card">
+                    <h4>Results</h4>
+                    <div class="assistant-table-wrap">
+                        <table class="assistant-table">
+                            <thead id="assistant-table-head"></thead>
+                            <tbody id="assistant-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="summary-grid">
+            <div class="summary-card">
+                <span>Voting Status</span>
+                <strong>{% if voting_open %}Open{% else %}Closed{% endif %}</strong>
+            </div>
+            <div class="summary-card">
+                <span>Turnout</span>
+                <strong>{{ turnout }}%</strong>
+            </div>
+            <div class="summary-card">
+                <span>Total Votes</span>
+                <strong>{{ total_votes }}</strong>
+            </div>
+            <div class="summary-card">
+                <span>Current Leader</span>
+                <strong>{% if results %}{{ results[0].c_name }}{% else %}No votes yet{% endif %}</strong>
+            </div>
+        </div>
+
+        <div class="results-table">
+            <div class="table-head">
+                <span>Candidate</span>
+                <span>Votes</span>
+            </div>
+            {% for row in results %}
+            <div class="table-row">
+                <span>{{ row.c_name }}</span>
+                <span>{{ row.votes }}</span>
+            </div>
+            {% endfor %}
+        </div>
+
+        <section class="votes-chart" aria-label="Vote totals bar chart">
+            <div class="votes-chart-header">
+                <h3>Vote Count Bar Chart</h3>
+                <p>Each bar shows the current vote percentage for a candidate.</p>
+            </div>
+
+            <div class="votes-chart-body">
+                {% for row in results %}
+                {% set width = (row.votes / max_votes * 100) if max_votes > 0 else 0 %}
+                {% set percent = (row.votes / total_votes * 100) if total_votes > 0 else 0 %}
+                <div class="votes-chart-row">
+                    <div class="votes-chart-name">{{ row.c_name }}</div>
+                    <div class="votes-chart-track" role="img" aria-label="{{ row.c_name }} has {{ '%.1f'|format(percent) }} percent of votes">
+                        <div class="votes-chart-bar" style="width: {{ '%.1f'|format(width) }}%;"></div>
+                    </div>
+                    <div class="votes-chart-value">{{ '%.1f'|format(percent) }}%</div>
+                </div>
+                {% endfor %}
+            </div>
+        </section>
+    </section>
+</main>
+
+<script>
+$(function () {
+    const form = $("#sql-assistant-form");
+    const messageBox = $("#assistant-message");
+    const outputBox = $("#assistant-output");
+    const tableHead = $("#assistant-table-head");
+    const tableBody = $("#assistant-table-body");
+    const promptInput = $("#assistant-prompt");
+    const stage = $("#assistantStage");
+    const moodLabel = $("#assistantMoodLabel");
+    const moodText = $("#assistantMoodText");
+
+    function setRobotMood(mood, label, text) {
+        stage.removeClass("robot-idle robot-thinking robot-joyful robot-confused robot-working");
+        stage.addClass(mood);
+        moodLabel.text(label);
+        moodText.text(text);
+    }
+
+    function showMessage(text, kind) {
+        messageBox.removeClass("error success");
+        if (kind) {
+            messageBox.addClass(kind);
+        }
+        messageBox.text(text).prop("hidden", false);
+    }
+
+    function renderTable(columns, rows) {
+        tableHead.empty();
+        tableBody.empty();
+
+        if (!columns || columns.length === 0) {
+            tableHead.append($("<tr>").append($("<th>").text("Result")));
+            tableBody.append($("<tr>").append($("<td>").text("No columns returned.")));
+            return;
+        }
+
+        const headRow = $("<tr>");
+        columns.forEach(function (column) {
+            headRow.append($("<th>").text(column));
+        });
+        tableHead.append(headRow);
+
+        if (!rows || rows.length === 0) {
+            tableBody.append($("<tr>").append($("<td>").attr("colspan", columns.length).text("No rows matched that request.")));
+            return;
+        }
+
+        rows.forEach(function (row) {
+            const bodyRow = $("<tr>");
+            columns.forEach(function (column) {
+                const value = row[column];
+                bodyRow.append($("<td>").text(value === null || value === undefined ? "" : value));
+            });
+            tableBody.append(bodyRow);
+        });
+    }
+
+    promptInput.on("input focus", function () {
+        const prompt = promptInput.val().trim();
+        if (prompt) {
+            setRobotMood("robot-thinking", "Thinking with you.", "I am tracking your question and preparing the best election query path.");
+        } else {
+            setRobotMood("robot-idle", "Ready to help with election data.", "Ask about turnout, results, voters, committees, or other election records.");
+        }
+    });
+
+    $(document).on("click", ".prompt-chip", function () {
+        promptInput.val($(this).data("prompt")).trigger("input").trigger("focus");
+    });
+
+    form.on("submit", function (event) {
+        event.preventDefault();
+
+        const prompt = promptInput.val().trim();
+        if (!prompt) {
+            setRobotMood("robot-confused", "I need a real question.", "Type a database question first so I can help.");
+            showMessage("Enter a question before generating SQL.", "error");
+            return;
+        }
+
+        setRobotMood("robot-joyful", "Great prompt received.", "Submitting your request and getting the results ready.");
+        showMessage("Generating SQL and running the query...", "success");
+        outputBox.prop("hidden", true);
+
+        $.ajax({
+            url: "{{ url_for('admin_query_assistant') }}",
+            method: "POST",
+            contentType: "application/json",
+            data: JSON.stringify({ prompt: prompt }),
+            success: function (response) {
+                renderTable(response.columns, response.rows);
+                setRobotMood("robot-joyful", "Query completed.", "The SQL ran successfully and your results are ready below.");
+                showMessage("Query executed successfully. Source: " + response.source + ".", "success");
+                outputBox.prop("hidden", false);
+            },
+            error: function (xhr) {
+                const errorMessage = xhr.responseJSON && xhr.responseJSON.error ? xhr.responseJSON.error : "Unable to generate or run the query.";
+                if (errorMessage === "unrelated") {
+                    setRobotMood("robot-confused", "That prompt is unrelated.", "Ask about the election database only, such as votes, turnout, candidates, or voters.");
+                } else {
+                    setRobotMood("robot-confused", "Something went off track.", "I could not finish that request. Try a clearer database question.");
+                }
+                showMessage(errorMessage, "error");
+            }
+        });
+    });
+});
+</script>
+{% endblock %}

@@ -1,0 +1,234 @@
+{% extends "base.html" %}
+{% block title %}Candidate Information - Student Election{% endblock %}
+{% block body %}
+<nav class="topbar">
+    <div class="brand"><span class="brand-mark">SE</span><span>Student Election</span></div>
+    <div class="nav-links">
+        <a class="nav-link" href="{{ url_for('home') }}">Home</a>
+        <a class="nav-link current" href="{{ url_for('candidates') }}">Candidate Information</a>
+        <a class="nav-link" href="{{ url_for('vote') }}">Voting Page</a>
+        <a class="nav-link" href="{{ url_for('logout') }}">Logout</a>
+    </div>
+</nav>
+
+<main class="page-wrap page-stack">
+    <section class="panel page-banner reveal-card">
+        <span class="eyebrow">Candidate Review</span>
+        <h1>Compare each campaign before you vote.</h1>
+        <p>Browse the chairperson candidates, open their campaign plan pages, and read a generated election profile before making your choice.</p>
+    </section>
+
+    <div class="two-column candidate-layout">
+    <section class="panel reveal-card">
+        <div class="section-heading">
+            <div>
+                <span class="eyebrow">Candidate Selector</span>
+                <h2>Select a Candidate</h2>
+            </div>
+            <span class="section-chip">{{ candidates|length }} candidates</span>
+        </div>
+        <select id="candidateSelect" class="full-width">
+            {% for candidate in candidates %}
+            <option value="{{ candidate.cid }}">{{ candidate.c_name }}</option>
+            {% endfor %}
+        </select>
+        <div id="candidateDetails" class="candidate-card candidate-card-shell"></div>
+    </section>
+
+    <section class="panel reveal-card essay-panel">
+        <div class="section-heading">
+            <div>
+                <span class="eyebrow">Generated Overview</span>
+                <h2>Candidate Essay</h2>
+            </div>
+            <span class="section-chip">3 paragraphs</span>
+        </div>
+        <p class="status-line" id="essayStatus">The essay will appear here after a candidate is selected.</p>
+        <div id="candidateEssay" class="essay-box essay-loading"></div>
+    </section>
+    </div>
+</main>
+
+<script>
+let currentPlanImages = [];
+let currentPlanIndex = 0;
+
+function renderCandidate(data) {
+    let committee = data.committee.map(item => `<li><strong>${item.role}</strong>: ${item.student_name}</li>`).join('');
+    let academics = data.academics.map(item => `<li>${item.subject}: ${item.score}</li>`).join('');
+    let achievements = data.achievements.map(item => `<li>${item.achievement}</li>`).join('');
+    const profileImage = data.profile_image_url || data.logo_url;
+    const planCount = Array.isArray(data.plan_images) ? data.plan_images.length : 0;
+
+    $('#candidateDetails').removeClass('candidate-loading');
+
+    $('#candidateDetails').html(`
+        <div class="candidate-profile-header">
+            <img src="${profileImage}" alt="${data.c_name}" class="candidate-logo candidate-portrait">
+            <div class="candidate-profile-copy">
+                <span class="section-chip candidate-role-chip">${data.c_chair}</span>
+                <h3>${data.c_name}</h3>
+                <p class="candidate-slogan">${data.slogan}</p>
+                <div class="candidate-action-row">
+                    <button type="button" class="secondary-btn plan-btn" data-candidate-name="${data.c_name}">View campaign plan</button>
+                    <span class="mini-note">${planCount} plan page${planCount === 1 ? '' : 's'} available</span>
+                </div>
+            </div>
+        </div>
+        <div class="candidate-stats-grid">
+            <div class="mini-stat-card">
+                <span>Committee</span>
+                <strong>${data.committee.length}</strong>
+            </div>
+            <div class="mini-stat-card">
+                <span>Academic Records</span>
+                <strong>${data.academics.length}</strong>
+            </div>
+            <div class="mini-stat-card">
+                <span>Achievements</span>
+                <strong>${data.achievements.length}</strong>
+            </div>
+        </div>
+        <div class="info-block info-block-accent">
+            <h4>Committee Members</h4>
+            <ul>${committee || '<li>No committee members listed.</li>'}</ul>
+        </div>
+        <div class="info-block">
+            <h4>Academic Results</h4>
+            <ul>${academics || '<li>No academic records listed.</li>'}</ul>
+        </div>
+        <div class="info-block">
+            <h4>Achievements</h4>
+            <ul>${achievements || '<li>No achievements listed.</li>'}</ul>
+        </div>
+    `);
+
+    currentPlanImages = Array.isArray(data.plan_images) ? data.plan_images : [];
+    currentPlanIndex = 0;
+}
+
+function renderEssay(data) {
+    const essayHtml = (data.essay || '').split(/\n\s*\n/).map(paragraph => `<p>${paragraph.trim()}</p>`).join('');
+    $('#candidateEssay').removeClass('essay-loading');
+    $('#candidateEssay').html(essayHtml || '<p>No essay available.</p>');
+    $('#essayStatus').text('');
+}
+
+function renderEssayError(message) {
+    $('#candidateEssay').removeClass('essay-loading');
+    $('#essayStatus').text('');
+    $('#candidateEssay').html(`
+        <div class="alert error">
+            <strong>Essay generation failed.</strong><br>
+            ${message}
+        </div>
+    `);
+}
+
+function loadCandidate(cid) {
+    $('#candidateDetails').addClass('candidate-loading').html('<div class="loading-block"></div><div class="loading-block short"></div><div class="loading-block"></div>');
+    $.getJSON(`/api/candidate/${cid}`, function(data) {
+        renderCandidate(data);
+    });
+
+    $('#essayStatus').text('Generating essay...');
+    $('#candidateEssay').addClass('essay-loading').html('');
+    $.getJSON(`/api/candidate-essay/${cid}`, function(data) {
+        renderEssay(data);
+    }).fail(function(xhr) {
+        const message = xhr.responseJSON && xhr.responseJSON.error ? xhr.responseJSON.error : 'Unable to generate the essay right now.';
+        renderEssayError(message);
+    });
+}
+
+function closePlanModal() {
+    $('#planModal').removeClass('open');
+    $('#planImage').attr('src', '');
+    $('#planImage').attr('alt', '');
+}
+
+function updatePlanModalImage(candidateName) {
+    const hasImages = currentPlanImages.length > 0;
+    $('#planImageEmpty').toggle(!hasImages);
+    $('#planImage').toggle(hasImages);
+    $('#prevPlanImage, #nextPlanImage').prop('disabled', !hasImages);
+
+    if (!hasImages) {
+        $('#planPageIndicator').text('No pages');
+        return;
+    }
+
+    const pageUrl = currentPlanImages[currentPlanIndex];
+    const pageNumber = currentPlanIndex + 1;
+    $('#planImage').attr('src', pageUrl);
+    $('#planImage').attr('alt', `${candidateName} plan page ${pageNumber}`);
+    $('#planPageIndicator').text(`Page ${pageNumber} of ${currentPlanImages.length}`);
+}
+
+function openPlanModal(candidateName) {
+    $('#planModalTitle').text(`${candidateName} - Plan`);
+    currentPlanIndex = 0;
+    updatePlanModalImage(candidateName);
+    $('#planModal').addClass('open');
+}
+
+$(function() {
+    const firstCandidate = $('#candidateSelect').val();
+    if (firstCandidate) {
+        loadCandidate(firstCandidate);
+    }
+
+    $('#candidateSelect').on('change', function() {
+        loadCandidate($(this).val());
+    });
+
+    $(document).on('click', '.plan-btn', function() {
+        openPlanModal($(this).data('candidate-name'));
+    });
+
+    $('#prevPlanImage').on('click', function() {
+        if (currentPlanImages.length === 0) return;
+        currentPlanIndex = (currentPlanIndex - 1 + currentPlanImages.length) % currentPlanImages.length;
+        updatePlanModalImage($('#planModalTitle').text().replace(' - Plan', ''));
+    });
+
+    $('#nextPlanImage').on('click', function() {
+        if (currentPlanImages.length === 0) return;
+        currentPlanIndex = (currentPlanIndex + 1) % currentPlanImages.length;
+        updatePlanModalImage($('#planModalTitle').text().replace(' - Plan', ''));
+    });
+
+    $('#closePlanModal').on('click', function() {
+        closePlanModal();
+    });
+
+    $('#planModal').on('click', function(event) {
+        if ($(event.target).is('#planModal')) {
+            closePlanModal();
+        }
+    });
+
+    $(document).on('keydown', function(event) {
+        if (event.key === 'Escape') {
+            closePlanModal();
+        }
+    });
+});
+</script>
+
+<div id="planModal" class="plan-modal" aria-hidden="true">
+    <div class="plan-modal-card" role="dialog" aria-modal="true" aria-labelledby="planModalTitle">
+        <div class="plan-modal-header">
+            <h3 id="planModalTitle">Candidate Plan</h3>
+            <button type="button" id="closePlanModal" class="secondary-btn">Close</button>
+        </div>
+        <div class="plan-image-toolbar">
+            <button type="button" id="prevPlanImage" class="secondary-btn">Previous</button>
+            <span id="planPageIndicator" class="plan-page-indicator">Page 1 of 1</span>
+            <button type="button" id="nextPlanImage" class="secondary-btn">Next</button>
+        </div>
+        <p id="planImageEmpty" class="plan-empty">No plan images were found for this candidate.</p>
+        <img id="planImage" class="plan-image" src="" alt="Candidate plan page">
+    </div>
+</div>
+{% endblock %}
