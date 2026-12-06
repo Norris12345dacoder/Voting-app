@@ -21,6 +21,11 @@ from werkzeug.security import check_password_hash
 load_dotenv(override=True)
 
 
+## how flask works
+## cookies
+## API
+## How SQL in this app works
+
 app = Flask(__name__)
 # For production, set SECRET_KEY as an environment variable.
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "change-this-secret-key")
@@ -57,6 +62,13 @@ def candidate_number_from_cid(cid: str) -> int:
     return int(match.group(1).lstrip("0") or "0")
 
 
+def resolve_image_slot(candidate_id: str, configured_slot: int | None = None) -> int:
+    """Resolve candidate image slot from DB mapping, with CID-number fallback."""
+    if configured_slot and configured_slot > 0:
+        return configured_slot
+    return candidate_number_from_cid(candidate_id)
+
+
 def parse_plan_image_filename(filename: str) -> tuple[int, int] | None:
     """Parse candidate and page numbers from names like img-c1-2.png."""
     stem = os.path.splitext(filename)[0]
@@ -66,9 +78,9 @@ def parse_plan_image_filename(filename: str) -> tuple[int, int] | None:
     return int(match.group("candidate")), int(match.group("page"))
 
 
-def get_plan_image_urls(candidate_id: str) -> list[str]:
+def get_plan_image_urls(candidate_id: str, configured_slot: int | None = None) -> list[str]:
     """Build sorted plan image URLs for a specific candidate."""
-    candidate_number = candidate_number_from_cid(candidate_id)
+    candidate_number = resolve_image_slot(candidate_id, configured_slot)
     if candidate_number <= 0 or not os.path.isdir(IMAGES_DIR):
         return []
 
@@ -90,9 +102,9 @@ def get_plan_image_urls(candidate_id: str) -> list[str]:
     return [url_for("candidate_image", filename=filename) for _, filename in matches]
 
 
-def get_profile_image_url(candidate_id: str) -> str | None:
+def get_profile_image_url(candidate_id: str, configured_slot: int | None = None) -> str | None:
     """Resolve profile images named like img-chair1.png by candidate number."""
-    candidate_number = candidate_number_from_cid(candidate_id)
+    candidate_number = resolve_image_slot(candidate_id, configured_slot)
     if candidate_number <= 0:
         return None
 
@@ -198,9 +210,21 @@ def init_db() -> None:
         """
         CREATE TABLE IF NOT EXISTS ballots (
             ballot_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            voted_cid VARCHAR(32) NOT NULL,
+            voted_cid VARCHAR(32) NULL,
             timestamp DATETIME NOT NULL,
+            is_blank TINYINT(1) NOT NULL DEFAULT 0,
             FOREIGN KEY (voted_cid) REFERENCES candidates (cid) ON DELETE RESTRICT
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS vote_rankings (
+            id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            vote_id INT NOT NULL,
+            candidate_id VARCHAR(32) NOT NULL,
+            `rank` INT NOT NULL,
+            FOREIGN KEY (vote_id) REFERENCES ballots (ballot_id) ON DELETE CASCADE,
+            FOREIGN KEY (candidate_id) REFERENCES candidates (cid) ON DELETE RESTRICT,
+            UNIQUE KEY uq_vote_rank (vote_id, `rank`)
         )
         """,
         """
@@ -216,12 +240,41 @@ def init_db() -> None:
             password_hash VARCHAR(255) NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS candidate_image_slots (
+            cid VARCHAR(32) PRIMARY KEY,
+            slot_number INT NOT NULL,
+            FOREIGN KEY (cid) REFERENCES candidates (cid) ON DELETE CASCADE
+        )
+        """,
     ]
 
     for statement in schema_statements:
         cursor.execute(statement)
 
     cursor.execute("ALTER TABLE voters MODIFY COLUMN class CHAR(2) NOT NULL")
+    cursor.execute("ALTER TABLE ballots MODIFY COLUMN voted_cid VARCHAR(32) NULL")
+    cursor.execute(
+        """
+        SELECT COUNT(*) AS count
+        FROM information_schema.statistics
+        WHERE table_schema = %s AND table_name = 'vote_rankings' AND index_name = 'uq_vote_candidate'
+        """,
+        (DB_CONFIG["database"],),
+    )
+    if cursor.fetchone()["count"] > 0:
+        cursor.execute("ALTER TABLE vote_rankings DROP INDEX uq_vote_candidate")
+
+    cursor.execute(
+        """
+        SELECT COUNT(*) AS count
+        FROM information_schema.columns
+        WHERE table_schema = %s AND table_name = 'ballots' AND column_name = 'is_blank'
+        """,
+        (DB_CONFIG["database"],),
+    )
+    if cursor.fetchone()["count"] == 0:
+        cursor.execute("ALTER TABLE ballots ADD COLUMN is_blank TINYINT(1) NOT NULL DEFAULT 0")
 
     cursor.execute("SELECT COUNT(*) AS count FROM election_settings")
     setting_count = cursor.fetchone()["count"]
@@ -245,7 +298,9 @@ def strip_code_fences(text: str) -> str:
 
 def is_read_only_sql(sql: str) -> bool:
     """Allow only a single read-only SQL statement."""
-    statement = sql.strip().rstrip(";")
+    statement = sql.strip()
+    if statement.endswith(";"):
+        statement = statement[:-1].rstrip()
     if not statement:
         return False
     if ";" in statement:
@@ -284,15 +339,16 @@ def generate_sql_with_ai(prompt: str) -> str:
                     "Each record in candidates represents one candidate running for this single chairperson position. "
                     "Table voters: sid (PK), password_hash, name, class (CHAR(2), e.g. 4A), class_no, has_voted (0/1). "
                     "Table candidates: cid (PK), c_name (candidate name), c_chair (position label, usually Chairperson), slogan, logo_url, plan_url. "
-                    "Table ballots: ballot_id (PK), voted_cid (FK to candidates.cid), timestamp (vote time). Each ballot is one submitted vote. "
+                    "Table ballots: ballot_id (PK), voted_cid (deprecated nullable legacy field), timestamp (vote time), is_blank (0/1). Each row is one submitted ballot. "
+                    "Table vote_rankings: id (PK), vote_id (FK to ballots.ballot_id), candidate_id (FK to candidates.cid), rank (integer; lower means higher preference). "
                     "Table committee_members: member_id (PK), cid (FK to candidates.cid), student_name, role. This stores campaign team members for each candidate. "
                     "Table chair_academics: acad_id (PK), cid (FK to candidates.cid), subject, score. This stores academic records for each candidate's chairperson profile. "
                     "Table chair_achievement: achieve_id (PK), cid (FK to candidates.cid), achievement. This stores achievements for each candidate's chairperson profile. "
                     "Table election_settings: id (PK, single row id=1), voting_open (0/1). "
                     "Table admins: admin_id (PK), username, password_hash. "
-                    "Relationship summary: candidates 1-to-many committee_members, chair_academics, chair_achievement, and ballots. ballots.voted_cid joins to candidates.cid. "
+                    "Relationship summary: candidates 1-to-many committee_members, chair_academics, chair_achievement, and vote_rankings. ballots 1-to-many vote_rankings via ballots.ballot_id = vote_rankings.vote_id. "
                     "voters.has_voted indicates whether that voter has cast a ballot, but ballots does not store sid. "
-                    "When asked for results, ranking, winners, or vote counts, aggregate ballots by candidate and include candidates with zero votes using LEFT JOIN from candidates to ballots. "
+                    "For first-preference totals, join candidates to vote_rankings filtered at rank=1 and then to ballots with is_blank=0. "
                     "Prefer stable output ordering with ORDER BY for lists."
                 ),
             },
@@ -317,14 +373,161 @@ def execute_read_only_sql(sql: str):
     return columns, [dict(row) for row in rows]
 
 
-def get_candidate_db_connection():
-    """Create a plain MariaDB connection for candidate essay generation."""
-    return mysql.connector.connect(**DB_CONFIG)
+def parse_ranked_choices(raw: str) -> list[str]:
+    """Parse ranked candidate IDs from a comma-separated hidden form field."""
+    return [item.strip() for item in (raw or "").split(",") if item.strip()]
+
+
+def build_irv_summary(connection: DBConnection) -> dict:
+    """Compute round-by-round Instant-Runoff Voting results from ranked ballots."""
+    candidate_rows = connection.execute(
+        "SELECT cid, c_name FROM candidates ORDER BY c_name ASC"
+    ).fetchall()
+    candidate_ids = [row["cid"] for row in candidate_rows]
+    candidate_name_by_id = {row["cid"]: row["c_name"] for row in candidate_rows}
+
+    ranking_rows = connection.execute(
+        """
+        SELECT vr.vote_id, vr.candidate_id, vr.`rank`
+        FROM vote_rankings vr
+        JOIN ballots b ON b.ballot_id = vr.vote_id
+        WHERE COALESCE(b.is_blank, 0) = 0
+        ORDER BY vr.vote_id ASC, vr.`rank` ASC
+        """
+    ).fetchall()
+
+    ballots_by_id: dict[int, list[str]] = {}
+    for row in ranking_rows:
+        ballots_by_id.setdefault(int(row["vote_id"]), []).append(row["candidate_id"])
+
+    blank_ballots = connection.execute(
+        "SELECT COUNT(*) AS count FROM ballots WHERE COALESCE(is_blank, 0) = 1"
+    ).fetchone()["count"]
+
+    active_candidates = set(candidate_ids)
+    rounds: list[dict] = []
+    winner_cid = None
+    winner_votes = 0
+    final_active_votes = 0
+    round_number = 1
+
+    while active_candidates:
+        tally = {cid: 0 for cid in active_candidates}
+        allocated_candidate_by_vote: dict[int, str] = {}
+        exhausted_ballots = 0
+
+        for vote_id, preferences in ballots_by_id.items():
+            selected = next((cid for cid in preferences if cid in active_candidates), None)
+            if selected is None:
+                exhausted_ballots += 1
+                continue
+            tally[selected] += 1
+            allocated_candidate_by_vote[vote_id] = selected
+
+        active_votes = sum(tally.values())
+        final_active_votes = active_votes
+        threshold = (active_votes // 2) + 1 if active_votes > 0 else 1
+
+        round_totals = [
+            {
+                "cid": cid,
+                "name": candidate_name_by_id[cid],
+                "votes": tally.get(cid, 0),
+            }
+            for cid in candidate_ids
+        ]
+
+        ordered_active = sorted(active_candidates, key=lambda cid: (-tally[cid], cid))
+        leading_cid = ordered_active[0] if ordered_active else None
+        leading_votes = tally[leading_cid] if leading_cid else 0
+
+        if leading_cid and leading_votes >= threshold:
+            winner_cid = leading_cid
+            winner_votes = leading_votes
+            rounds.append(
+                {
+                    "round": round_number,
+                    "totals": round_totals,
+                    "eliminated_cid": None,
+                    "eliminated_name": None,
+                    "transferred_votes": 0,
+                    "exhausted_ballots": exhausted_ballots,
+                    "active_votes": active_votes,
+                    "majority_threshold": threshold,
+                    "winner_cid": winner_cid,
+                }
+            )
+            break
+
+        if len(active_candidates) == 1:
+            winner_cid = leading_cid
+            winner_votes = leading_votes
+            rounds.append(
+                {
+                    "round": round_number,
+                    "totals": round_totals,
+                    "eliminated_cid": None,
+                    "eliminated_name": None,
+                    "transferred_votes": 0,
+                    "exhausted_ballots": exhausted_ballots,
+                    "active_votes": active_votes,
+                    "majority_threshold": threshold,
+                    "winner_cid": winner_cid,
+                }
+            )
+            break
+
+        lowest_votes = min(tally[cid] for cid in active_candidates) if active_candidates else 0
+        lowest_candidates = sorted([cid for cid in active_candidates if tally[cid] == lowest_votes])
+        eliminated_cid = lowest_candidates[0]
+        next_active = set(active_candidates)
+        next_active.remove(eliminated_cid)
+
+        transferred_votes = 0
+        for vote_id, preferences in ballots_by_id.items():
+            current_choice = allocated_candidate_by_vote.get(vote_id)
+            if current_choice != eliminated_cid:
+                continue
+            next_choice = next((cid for cid in preferences if cid in next_active), None)
+            if next_choice is not None:
+                transferred_votes += 1
+
+        rounds.append(
+            {
+                "round": round_number,
+                "totals": round_totals,
+                "eliminated_cid": eliminated_cid,
+                "eliminated_name": candidate_name_by_id[eliminated_cid],
+                "transferred_votes": transferred_votes,
+                "exhausted_ballots": exhausted_ballots,
+                "active_votes": active_votes,
+                "majority_threshold": threshold,
+                "winner_cid": None,
+            }
+        )
+
+        active_candidates = next_active
+        round_number += 1
+
+    winner_name = candidate_name_by_id[winner_cid] if winner_cid else None
+    winner_percentage = round((winner_votes / final_active_votes) * 100, 1) if final_active_votes else 0.0
+
+    return {
+        "rounds": rounds,
+        "winner_cid": winner_cid,
+        "winner_name": winner_name,
+        "winner_votes": winner_votes,
+        "winner_percentage": winner_percentage,
+        "total_rounds": len(rounds),
+        "blank_ballots": int(blank_ballots),
+        "ranked_ballots": len(ballots_by_id),
+        "total_ballots": int(blank_ballots) + len(ballots_by_id),
+    }
 
 
 def fetch_candidate_profile(candidate_id: str) -> dict:
     """Load the candidate profile, committee, academics, and achievements."""
-    connection = get_candidate_db_connection()
+    connection = mysql.connector.connect(**DB_CONFIG)
     cursor = connection.cursor(dictionary=True)
 
     cursor.execute("SELECT * FROM candidates WHERE cid = %s", (candidate_id,))
@@ -600,9 +803,14 @@ def candidate_api(cid: str):
         "SELECT achievement FROM chair_achievement WHERE cid = %s ORDER BY achieve_id ASC",
         (cid,),
     ).fetchall()
+    slot_row = connection.execute(
+        "SELECT slot_number FROM candidate_image_slots WHERE cid = %s",
+        (cid,),
+    ).fetchone()
     connection.close()
-    profile_image_url = get_profile_image_url(cid)
-    plan_images = get_plan_image_urls(cid)
+    configured_slot = int(slot_row["slot_number"]) if slot_row else None
+    profile_image_url = get_profile_image_url(cid, configured_slot)
+    plan_images = get_plan_image_urls(cid, configured_slot)
 
     return jsonify(
         {
@@ -631,9 +839,7 @@ def candidate_essay_api(cid: str):
         return jsonify({"cid": cid, "essay": essay})
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 404
-    except MySQLError:
-        return jsonify({"error": "The candidate essay could not be generated right now."}), 502
-    except Exception:
+    except (MySQLError, Exception):
         return jsonify({"error": "The candidate essay could not be generated right now."}), 502
 
 
@@ -649,26 +855,55 @@ def vote():
     success = None
 
     if request.method == "POST":
-        selected_cid = request.form.get("candidate_id", "").strip()
+        cast_blank_vote = request.form.get("cast_blank_vote") == "1"
+        ranked_choices = parse_ranked_choices(request.form.get("ranked_choices", ""))
+        valid_candidate_ids = {row["cid"] for row in candidates}
+
         if not election_open:
             error = "Voting is currently closed."
         elif voter["has_voted"]:
             error = "You have already voted."
+        elif cast_blank_vote and ranked_choices:
+            error = "Choose either a blank vote or ranked candidates, not both."
+        elif cast_blank_vote:
+            try:
+                # Transaction keeps ballot insert and voter status update in sync.
+                connection.execute("START TRANSACTION")
+                connection.execute(
+                    "INSERT INTO ballots (voted_cid, timestamp, is_blank) VALUES (%s, %s, %s)",
+                    (None, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), 1),
+                )
+                connection.execute("UPDATE voters SET has_voted = 1 WHERE sid = %s", (session["voter_sid"],))
+                connection.commit()
+                success = "Your blank vote has been submitted successfully."
+                voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()
+            except MySQLError:
+                connection.rollback()
+                error = "Unable to submit your vote right now."
         else:
-            selected_candidate = connection.execute("SELECT cid FROM candidates WHERE cid = %s", (selected_cid,)).fetchone()
-            if selected_candidate is None:
-                error = "Please select a valid candidate."
+            if not ranked_choices:
+                error = "Please submit at least one ranked candidate or cast a blank vote."
+            elif any(cid not in valid_candidate_ids for cid in ranked_choices):
+                error = "Please submit valid ranked candidates."
             else:
                 try:
                     # Transaction keeps ballot insert and voter status update in sync.
                     connection.execute("START TRANSACTION")
-                    connection.execute(
-                        "INSERT INTO ballots (voted_cid, timestamp) VALUES (%s, %s)",
-                        (selected_cid, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")),
+                    insert_cursor = connection.execute(
+                        "INSERT INTO ballots (voted_cid, timestamp, is_blank) VALUES (%s, %s, %s)",
+                        (None, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), 0),
                     )
+                    vote_id = insert_cursor.lastrowid
+
+                    for rank_value, cid in enumerate(ranked_choices, start=1):
+                        connection.execute(
+                            "INSERT INTO vote_rankings (vote_id, candidate_id, `rank`) VALUES (%s, %s, %s)",
+                            (vote_id, cid, rank_value),
+                        )
+
                     connection.execute("UPDATE voters SET has_voted = 1 WHERE sid = %s", (session["voter_sid"],))
                     connection.commit()
-                    success = "Your vote has been submitted successfully."
+                    success = "Your ranked ballot has been submitted successfully."
                     voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()
                 except MySQLError:
                     connection.rollback()
@@ -712,29 +947,29 @@ def admin_login():
 @app.route("/admin/results")
 @admin_required
 def admin_results():
-    # Aggregate live totals per candidate for the admin dashboard.
+    # Compute round-by-round IRV results for the admin dashboard.
     connection = get_db()
-    results = connection.execute(
-        """
-        SELECT c.cid, c.c_name, COUNT(b.ballot_id) AS votes
-        FROM candidates c
-        LEFT JOIN ballots b ON c.cid = b.voted_cid
-        GROUP BY c.cid, c.c_name
-        ORDER BY votes DESC, c.c_name ASC
-        """
-    ).fetchall()
     total_voters = connection.execute("SELECT COUNT(*) AS count FROM voters").fetchone()["count"]
     voted_count = connection.execute("SELECT COUNT(*) AS count FROM voters WHERE has_voted = 1").fetchone()["count"]
+    irv_summary = build_irv_summary(connection)
     connection.close()
+
+    final_round = irv_summary["rounds"][-1] if irv_summary["rounds"] else {"totals": []}
+    results = sorted(
+        [{"cid": row["cid"], "c_name": row["name"], "votes": row["votes"]} for row in final_round["totals"]],
+        key=lambda row: (-int(row["votes"]), row["c_name"]),
+    )
     max_votes = max((int(row["votes"]) for row in results), default=0)
     total_votes = sum(int(row["votes"]) for row in results)
     turnout = round((voted_count / total_voters) * 100, 1) if total_voters else 0.0
+
     return render_template(
         "admin_results.html",
         results=results,
         max_votes=max_votes,
         total_votes=total_votes,
         turnout=turnout,
+        irv=irv_summary,
         voting_open=election_is_open(),
         admin_username=session.get("admin_username", "admin"),
     )
@@ -743,21 +978,18 @@ def admin_results():
 @app.route("/admin/export-results")
 @admin_required
 def export_results():
-    # Download the current results as a CSV file for evidence and reporting.
+    # Download the current IRV results as a CSV file for evidence and reporting.
     connection = get_db()
-    results = connection.execute(
-        """
-        SELECT c.cid, c.c_name, COUNT(b.ballot_id) AS votes
-        FROM candidates c
-        LEFT JOIN ballots b ON c.cid = b.voted_cid
-        GROUP BY c.cid, c.c_name
-        ORDER BY votes DESC, c.c_name ASC
-        """
-    ).fetchall()
     total_voters = connection.execute("SELECT COUNT(*) AS count FROM voters").fetchone()["count"]
     voted_count = connection.execute("SELECT COUNT(*) AS count FROM voters WHERE has_voted = 1").fetchone()["count"]
+    irv_summary = build_irv_summary(connection)
     connection.close()
 
+    final_round = irv_summary["rounds"][-1] if irv_summary["rounds"] else {"totals": []}
+    results = sorted(
+        [{"cid": row["cid"], "c_name": row["name"], "votes": row["votes"]} for row in final_round["totals"]],
+        key=lambda row: (-int(row["votes"]), row["c_name"]),
+    )
     total_votes = sum(int(row["votes"]) for row in results)
     turnout = round((voted_count / total_voters) * 100, 1) if total_voters else 0.0
 
@@ -768,14 +1000,37 @@ def export_results():
     writer.writerow(["total_voters", total_voters])
     writer.writerow(["voted_count", voted_count])
     writer.writerow(["turnout_percent", turnout])
+    writer.writerow(["total_rounds", irv_summary["total_rounds"]])
+    writer.writerow(["winner", irv_summary["winner_name"] or "No winner"])
+    writer.writerow(["winner_votes", irv_summary["winner_votes"]])
+    writer.writerow(["winner_percentage", irv_summary["winner_percentage"]])
+    writer.writerow(["blank_ballots", irv_summary["blank_ballots"]])
+    writer.writerow(["ranked_ballots", irv_summary["ranked_ballots"]])
     writer.writerow(["total_votes", total_votes])
     writer.writerow([])
-    writer.writerow(["cid", "candidate", "votes", "percentage"])
+    writer.writerow(["cid", "candidate", "votes", "percentage_final_round"])
 
     for row in results:
         votes = int(row["votes"])
         percentage = round((votes / total_votes) * 100, 1) if total_votes else 0.0
         writer.writerow([row["cid"], row["c_name"], votes, percentage])
+
+    writer.writerow([])
+    writer.writerow(["round", "candidate", "votes", "eliminated", "transferred_votes", "exhausted_ballots", "majority_threshold"])
+    for round_data in irv_summary["rounds"]:
+        eliminated = round_data["eliminated_name"] or ""
+        for total in round_data["totals"]:
+            writer.writerow(
+                [
+                    round_data["round"],
+                    total["name"],
+                    total["votes"],
+                    eliminated,
+                    round_data["transferred_votes"],
+                    round_data["exhausted_ballots"],
+                    round_data["majority_threshold"],
+                ]
+            )
 
     csv_content = buffer.getvalue()
     buffer.close()
@@ -800,19 +1055,13 @@ def toggle_voting():
 @app.route("/api/results")
 @admin_required
 def api_results():
-    # JSON results endpoint (useful for optional auto-refresh in frontend).
+    # JSON results endpoint returns latest-round IRV totals.
     connection = get_db()
-    rows = connection.execute(
-        """
-        SELECT c.cid, c.c_name, COUNT(b.ballot_id) AS votes
-        FROM candidates c
-        LEFT JOIN ballots b ON c.cid = b.voted_cid
-        GROUP BY c.cid, c.c_name
-        ORDER BY votes DESC, c.c_name ASC
-        """
-    ).fetchall()
+    irv_summary = build_irv_summary(connection)
     connection.close()
-    return jsonify([dict(row) for row in rows])
+    final_round = irv_summary["rounds"][-1] if irv_summary["rounds"] else {"totals": []}
+    rows = [{"cid": row["cid"], "c_name": row["name"], "votes": row["votes"]} for row in final_round["totals"]]
+    return jsonify(rows)
 
 
 @app.route("/admin/query-assistant", methods=["POST"])

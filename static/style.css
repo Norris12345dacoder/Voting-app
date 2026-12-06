@@ -150,9 +150,26 @@ textarea {
     color: #f8fbfd;
 }
 
+.auth-showcase h1 {
+    color: #ffffff;
+}
+
 .auth-showcase p,
 .auth-showcase .eyebrow {
-    color: rgba(248, 251, 253, 0.86);
+    color: rgba(255, 255, 255, 0.94);
+}
+
+.auth-showcase .feature-card {
+    background: rgba(255, 255, 255, 0.98);
+    color: var(--text);
+}
+
+.auth-showcase .feature-card strong {
+    color: var(--text);
+}
+
+.auth-showcase .feature-card p {
+    color: var(--muted);
 }
 
 .auth-card {
@@ -761,6 +778,53 @@ textarea:focus {
     font-size: 1.4rem;
 }
 
+.blank-vote-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    color: var(--text);
+}
+
+.blank-vote-toggle input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+}
+
+.ranked-grid {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 18px;
+    border: 1px solid rgba(24, 33, 47, 0.08);
+    background: rgba(255, 255, 255, 0.72);
+}
+
+.ranked-grid.disabled {
+    opacity: 0.65;
+}
+
+.ranked-row {
+    display: grid;
+    grid-template-columns: 1fr 170px;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: rgba(248, 250, 252, 0.8);
+    border: 1px solid rgba(24, 33, 47, 0.06);
+}
+
+.ranked-name {
+    font-weight: 800;
+}
+
+.rank-select,
+.choice-select {
+    margin: 0;
+}
+
 .results-header {
     display: flex;
     justify-content: space-between;
@@ -1115,6 +1179,43 @@ textarea:focus {
     animation: growBar 900ms ease;
 }
 
+.irv-rounds-panel {
+    margin-top: 20px;
+}
+
+.irv-round-cards {
+    display: grid;
+    gap: 12px;
+    margin-top: 14px;
+}
+
+.irv-round-card {
+    padding: 14px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.8);
+    border: 1px solid rgba(24, 33, 47, 0.08);
+}
+
+.irv-round-head {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.irv-round-head span,
+.irv-round-meta {
+    color: var(--muted);
+    font-size: 0.93rem;
+}
+
+.irv-round-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
 .plan-btn {
     margin-left: 0;
 }
@@ -1275,6 +1376,10 @@ textarea:focus {
     .table-row {
         grid-template-columns: 1fr;
         gap: 8px;
+    }
+
+    .ranked-row {
+        grid-template-columns: 1fr;
     }
 
     .votes-chart-value {

@@ -102,6 +102,14 @@
                 <span>Current Leader</span>
                 <strong>{% if results %}{{ results[0].c_name }}{% else %}No votes yet{% endif %}</strong>
             </div>
+            <div class="summary-card">
+                <span>Winner Share (Final Round)</span>
+                <strong>{{ '%.1f'|format(irv.winner_percentage) }}%</strong>
+            </div>
+            <div class="summary-card">
+                <span>Total Rounds</span>
+                <strong>{{ irv.total_rounds }}</strong>
+            </div>
         </div>
 
         <div class="results-table">
@@ -119,8 +127,8 @@
 
         <section class="votes-chart" aria-label="Vote totals bar chart">
             <div class="votes-chart-header">
-                <h3>Vote Count Bar Chart</h3>
-                <p>Each bar shows the current vote percentage for a candidate.</p>
+                <h3>Final Round Bar Chart</h3>
+                <p>Each bar shows the final-round vote percentage after all eliminations.</p>
             </div>
 
             <div class="votes-chart-body">
@@ -135,6 +143,53 @@
                     <div class="votes-chart-value">{{ '%.1f'|format(percent) }}%</div>
                 </div>
                 {% endfor %}
+            </div>
+        </section>
+
+        <section class="votes-chart irv-rounds-panel" aria-label="Round by round instant-runoff breakdown">
+            <div class="votes-chart-header">
+                <h3>Round-by-Round IRV Breakdown</h3>
+                <p>Tracks eliminations and candidate totals for each round.</p>
+            </div>
+
+            <div class="irv-round-cards">
+                {% for round in irv.rounds %}
+                <article class="irv-round-card">
+                    <header class="irv-round-head">
+                        <strong>Round {{ round.round }}</strong>
+                        <span>Active votes: {{ round.active_votes }} | Majority: {{ round.majority_threshold }}</span>
+                    </header>
+                    <div class="irv-round-meta">
+                        <span>Eliminated: {{ round.eliminated_name or 'None' }}</span>
+                        <span>Winner this round: {% if round.winner_cid %}{{ irv.winner_name }}{% else %}No{% endif %}</span>
+                    </div>
+                </article>
+                {% endfor %}
+            </div>
+
+            <div class="assistant-table-wrap">
+                <table class="assistant-table irv-rounds-table">
+                    <thead>
+                        <tr>
+                            <th>Round</th>
+                            <th>Candidate</th>
+                            <th>Votes</th>
+                            <th>Eliminated</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for round in irv.rounds %}
+                        {% for total in round.totals %}
+                        <tr>
+                            <td>{{ round.round }}</td>
+                            <td>{{ total.name }}</td>
+                            <td>{{ total.votes }}</td>
+                            <td>{{ round.eliminated_name or '' }}</td>
+                        </tr>
+                        {% endfor %}
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
         </section>
     </section>

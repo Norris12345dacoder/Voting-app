@@ -15,7 +15,7 @@
     <section class="panel narrow-panel vote-panel reveal-card">
         <span class="eyebrow">Secure Ballot</span>
         <h2>Cast Your Vote</h2>
-        <p>Select one candidate from the list and confirm your choice carefully before submitting.</p>
+        <p>Fill your ranked ballot from top to bottom: 1st choice, 2nd choice, and so on, or cast a blank vote.</p>
 
         <div class="status-banner {% if can_vote %}status-banner-open{% else %}status-banner-closed{% endif %}">
             <strong>{% if can_vote %}Voting is active for you now.{% elif voter.has_voted %}Your vote has already been recorded.{% else %}Voting is currently closed.{% endif %}</strong>
@@ -26,25 +26,38 @@
         {% if success %}<div class="alert success">{{ success }}</div>{% endif %}
 
         {% if can_vote %}
-        <form method="post" class="stacked-form">
-            <label for="candidate_id">Candidate</label>
-            <select id="candidate_id" name="candidate_id" required>
-                <option value="">-- Select one --</option>
-                {% for candidate in candidates %}
-                <option value="{{ candidate.cid }}">{{ candidate.c_name }}</option>
-                {% endfor %}
-            </select>
+        <form method="post" class="stacked-form" id="rankedVoteForm">
+            <input type="hidden" name="ranked_choices" id="ranked_choices" value="">
 
-            <div id="votePreview" class="selection-preview is-empty">
-                <span class="selection-preview-label">Current selection</span>
-                <strong id="votePreviewName">No candidate selected yet.</strong>
-                <p>Use the dropdown above to choose the chairperson candidate you want to support.</p>
+            <label class="blank-vote-toggle">
+                <input type="checkbox" id="cast_blank_vote" name="cast_blank_vote" value="1">
+                Cast a blank vote instead of ranking candidates
+            </label>
+
+            <div id="rankedVoteError" class="alert error" hidden></div>
+
+            <div class="ranked-grid" id="rankedGrid">
+                {% for rank_num in range(1, candidates|length + 1) %}
+                <div class="ranked-row">
+                    <div class="ranked-name">Choice {{ rank_num }}</div>
+                    <select class="choice-select" data-rank="{{ rank_num }}">
+                        <option value="">No selection</option>
+                        {% for candidate in candidates %}
+                        <option value="{{ candidate.cid }}">{{ candidate.c_name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endfor %}
             </div>
 
-            <button type="submit" class="primary-btn">
-                Submit Vote
-            </button>
-            <p class="helper-copy">Once submitted, your vote cannot be edited or sent again.</p>
+            <div id="votePreview" class="selection-preview is-empty">
+                <span class="selection-preview-label">Current ranking</span>
+                <strong id="votePreviewName">No ranked candidates yet.</strong>
+                <p id="votePreviewDetail">Use the rank dropdowns to set first choice, second choice, and so on.</p>
+            </div>
+
+            <button type="submit" class="primary-btn">Submit Ranked Ballot</button>
+            <p class="helper-copy">Your ballot is final after submission.</p>
         </form>
         {% endif %}
 
@@ -58,29 +71,145 @@
 
 <script>
 $(function () {
-    const select = $("#candidate_id");
+    const form = $("#rankedVoteForm");
+    const choiceSelects = $(".choice-select");
+    const rankedChoicesInput = $("#ranked_choices");
+    const blankVoteCheckbox = $("#cast_blank_vote");
+    const rankedGrid = $("#rankedGrid");
+    const rankedVoteError = $("#rankedVoteError");
     const preview = $("#votePreview");
     const previewName = $("#votePreviewName");
+    const previewDetail = $("#votePreviewDetail");
 
-    function updatePreview() {
-        if (!select.length) {
-            return;
-        }
-
-        const selectedText = select.find("option:selected").text();
-        const selectedValue = select.val();
-
-        if (!selectedValue) {
-            preview.addClass("is-empty");
-            previewName.text("No candidate selected yet.");
-            return;
-        }
-
-        preview.removeClass("is-empty");
-        previewName.text(selectedText);
+    function collectRankings() {
+        const pairs = [];
+        choiceSelects.each(function () {
+            const cid = $(this).val();
+            const rank = parseInt($(this).data("rank"), 10);
+            if (cid) {
+                const candidateName = $(this).find("option:selected").text().trim();
+                pairs.push({ cid: cid, rank: rank, name: candidateName });
+            }
+        });
+        pairs.sort((a, b) => a.rank - b.rank);
+        return pairs;
     }
 
-    select.on("change", updatePreview);
+    function refreshCandidateAvailability() {
+        const selectedByRank = {};
+        choiceSelects.each(function () {
+            selectedByRank[$(this).data("rank")] = $(this).val();
+        });
+
+        choiceSelects.each(function () {
+            const rank = parseInt($(this).data("rank"), 10);
+            const previousRankValue = rank > 1 ? selectedByRank[rank - 1] : "__first__";
+            const rankEnabled = rank === 1 || !!previousRankValue;
+
+            if (!rankEnabled) {
+                $(this).val("");
+                selectedByRank[rank] = "";
+            }
+
+            $(this).prop("disabled", !rankEnabled);
+        });
+    }
+
+    function showVoteError(message) {
+        rankedVoteError.text(message).prop("hidden", false);
+    }
+
+    function hideVoteError() {
+        rankedVoteError.prop("hidden", true).text("");
+    }
+
+    function updatePreview() {
+        if (!preview.length) {
+            return;
+        }
+
+        const pairs = collectRankings();
+
+        if (blankVoteCheckbox.is(":checked")) {
+            preview.addClass("is-empty");
+            previewName.text("Blank vote selected.");
+            previewDetail.text("Candidate rankings are disabled while blank vote is selected.");
+            rankedChoicesInput.val("");
+            hideVoteError();
+            return;
+        }
+
+        if (pairs.length === 0) {
+            preview.addClass("is-empty");
+            previewName.text("No ranked candidates yet.");
+            previewDetail.text("Use the rank dropdowns to set first choice, second choice, and so on.");
+            rankedChoicesInput.val("");
+            hideVoteError();
+            return;
+        }
+        hideVoteError();
+
+        const rankedText = pairs.map((item) => `${item.rank}. ${item.name}`);
+
+        preview.removeClass("is-empty");
+        previewName.text("Ranked choices ready.");
+        previewDetail.text(rankedText.join(" | "));
+        rankedChoicesInput.val(pairs.map((item) => item.cid).join(","));
+    }
+
+    blankVoteCheckbox.on("change", function () {
+        const isBlank = $(this).is(":checked");
+        choiceSelects.prop("disabled", isBlank);
+        rankedGrid.toggleClass("disabled", isBlank);
+        if (isBlank) {
+            choiceSelects.val("");
+        }
+        refreshCandidateAvailability();
+        updatePreview();
+    });
+
+    choiceSelects.on("change", function () {
+        refreshCandidateAvailability();
+        updatePreview();
+    });
+
+    form.on("submit", function (event) {
+        if (blankVoteCheckbox.is(":checked")) {
+            hideVoteError();
+            rankedChoicesInput.val("");
+            return;
+        }
+
+        const pairs = collectRankings();
+        const hasGap = choiceSelects.toArray().some((el, index, arr) => {
+            const currentValue = $(el).val();
+            if (!currentValue) {
+                return false;
+            }
+            if (index === 0) {
+                return false;
+            }
+            const previousValue = $(arr[index - 1]).val();
+            return !previousValue;
+        });
+
+        if (pairs.length === 0) {
+            event.preventDefault();
+            showVoteError("Please rank at least one candidate or choose blank vote.");
+            return;
+        }
+
+        if (hasGap) {
+            event.preventDefault();
+            showVoteError("Please fill choices in order. Later choices are only allowed after earlier choices.");
+            return;
+        }
+
+        rankedChoicesInput.val(pairs.map((item) => item.cid).join(","));
+        hideVoteError();
+    });
+
+    refreshCandidateAvailability();
     updatePreview();
 });
 </script>

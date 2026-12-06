@@ -1,0 +1,28 @@
+generated_at,2026-07-30 04:08:05
+voting_open,yes
+total_voters,8
+voted_count,0
+turnout_percent,0.0
+total_rounds,3
+winner,Grace Muthoni
+winner_votes,0
+winner_percentage,0.0
+blank_ballots,0
+ranked_ballots,0
+total_votes,0
+
+cid,candidate,votes,percentage_final_round
+C002,Daniel Okello,0,0.0
+C003,Grace Muthoni,0,0.0
+C001,Nadia Patel,0,0.0
+
+round,candidate,votes,eliminated,transferred_votes,exhausted_ballots,majority_threshold
+1,Daniel Okello,0,Nadia Patel,0,0,1
+1,Grace Muthoni,0,Nadia Patel,0,0,1
+1,Nadia Patel,0,Nadia Patel,0,0,1
+2,Daniel Okello,0,Daniel Okello,0,0,1
+2,Grace Muthoni,0,Daniel Okello,0,0,1
+2,Nadia Patel,0,Daniel Okello,0,0,1
+3,Daniel Okello,0,,0,0,1
+3,Grace Muthoni,0,,0,0,1
+3,Nadia Patel,0,,0,0,1

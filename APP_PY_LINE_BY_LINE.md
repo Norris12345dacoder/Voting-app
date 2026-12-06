@@ -1,0 +1,1108 @@
+## app.py Line-by-Line Beginner Guide
+
+This document explains every line in app.py for beginners.
+
+How to use this guide:
+- Read one function at a time.
+- For each function, first read its docstring in app.py, then read the lines below here.
+- Keep in mind that some lines are simple syntax glue (commas, brackets, and blank lines) that support nearby logic.
+
+Quick context for the whole file:
+- 1: `from __future__ import annotations` - Enables modern type hinting features for compatibility with older Python 3.x versions.
+- 2: `(blank)`
+- 3: `import json` - Imports the library for parsing and creating JSON data, used for API responses and request bodies.
+- 4: `import os` - Imports tools for interacting with the operating system, like reading environment variables or joining file paths.
+- 5: `import re` - Imports the regular expression library for searching and matching patterns in strings, like filenames.
+- 6: `import csv` - Imports the CSV library to handle reading from and writing to spreadsheet-compatible text files.
+- 7: `from datetime import datetime` - Imports the datetime class to handle timestamps and date formatting for ballots and exports.
+- 8: `from functools import wraps` - Imports a decorator helper to preserve function metadata when creating login-protected routes.
+- 9: `from io import StringIO` - Imports an in-memory string buffer, used here to construct the CSV file for export.
+- 10: `from urllib import error as urllib_error` - Imports URL error types for handling failures during external API calls.
+- 11: `from urllib import request as urllib_request` - Imports standard library tools for making HTTP requests to external services like OpenRouter.
+- 12: `(blank)`
+- 13: `import mysql.connector` - Imports the driver that allows Python to communicate with the MariaDB/MySQL database.
+- 14: `from dotenv import load_dotenv` - Imports the utility to load configuration variables from a .env file into the environment.
+- 15: `from flask import Flask, Response, jsonify, redirect, render_template, request, send_from_directory, session, url_for` - Imports the core Flask framework and helpers for web routing, templates, and session management.
+- 16: `from mysql.connector import Error as MySQLError` - Imports the specific error class for database-related exceptions like connection failures.
+- 17: `from openai import OpenAI` - Imports the OpenAI client library used to interact with AI models for SQL generation.
+- 18: `from werkzeug.security import check_password_hash` - Imports the security tool to safely verify hashed passwords without storing plain text.
+- 19: `(blank)`
+- 20: `(blank)`
+- 21: `load_dotenv(override=True)` - Loads variables from the .env file, overwriting existing environment variables if they conflict.
+- 22: `(blank)`
+- 23: `(blank)`
+- 24: `app = Flask(__name__)` - Initializes the Flask application instance using the current module name.
+- 25: `# For production, set SECRET_KEY as an environment variable.` - A comment advising how to secure the session cookie in a live environment.
+- 26: `app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "change-this-secret-key")` - Configures the encryption key for sessions, defaulting to a literal string if not found in the environment.
+- 27: `(blank)`
+- 28: `IMAGES_DIR = os.path.join(app.root_path, "images")` - Defines the absolute path to the directory where candidate images and logos are stored.
+- 29: `SUPPORTED_IMAGE_EXTENSIONS = ("png", "jpg", "jpeg", "webp", "gif")` - Lists the file extensions that the application will treat as valid images.
+- 30: `PLAN_IMAGE_PATTERN = re.compile(r"c(?P<candidate>\d+)\D*(?P<page>\d+)", flags=re.IGNORECASE)` - A regex pattern to extract candidate numbers and page numbers from filenames like 'img-c1-2.png'.
+- 31: `(blank)`
+- 32: `DB_CONFIG = {` - Starts the configuration dictionary for connecting to the MariaDB database.
+- 33: `    "host": os.environ.get("DB_HOST", "127.0.0.1"),` - Retrieves the database server address, defaulting to localhost.
+- 34: `    "port": int(os.environ.get("DB_PORT", "3306")),` - Retrieves the database port, converting it from a string to an integer.
+- 35: `    "database": os.environ.get("DB_NAME", "voting_app"),` - Retrieves the specific database name to use for this application.
+- 36: `    "user": os.environ.get("DB_USER", "voting_user"),` - Retrieves the username for database authentication.
+- 37: `    "password": os.environ.get("DB_PASSWORD", "voting_pass"),` - Retrieves the password for database authentication.
+- 38: `}` - Ends the database configuration dictionary.
+- 39: `(blank)`
+- 40: `OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")` - Retrieves the API key for OpenRouter, used for essay generation.
+- 41: `OPENROUTER_API_BASE = os.environ.get("OPENROUTER_API_BASE", "https://openrouter.ai/api/v1").rstrip("/")` - Retrieves and cleans the base URL for OpenRouter API requests.
+- 42: `OPENROUTER_ESSAY_MODEL = os.environ.get("OPENROUTER_ESSAY_MODEL", "mistralai/mistral-large")` - Specifies which AI model to use for generating candidate essays.
+- 43: `OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")` - Retrieves the API key for OpenAI, used for the SQL query assistant.
+- 44: `OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")` - Retrieves and cleans the base URL for OpenAI-compatible API requests.
+- 45: `AI_SQL_MODEL = os.environ.get("AI_SQL_MODEL", "gpt-4.1-mini")` - Specifies the AI model used to translate admin questions into SQL.
+- 46: `AI_SQL_API_KEY = OPENAI_API_KEY or OPENROUTER_API_KEY` - Selects an available API key for the SQL assistant, preferring OpenAI.
+- 47: `AI_SQL_BASE_URL = OPENAI_BASE_URL or (OPENROUTER_API_BASE if OPENROUTER_API_KEY else "")` - Selects the appropriate base URL for the SQL assistant connection.
+- 48: `if not OPENAI_API_KEY and OPENROUTER_API_KEY and AI_SQL_MODEL == "gpt-4.1-mini":` - Checks if we should fall back to a different model when using OpenRouter instead of OpenAI.
+- 49: `    AI_SQL_MODEL = os.environ.get("OPENROUTER_SQL_MODEL", OPENROUTER_ESSAY_MODEL)` - Overrides the SQL model with an OpenRouter equivalent if necessary.
+- 50: `(blank)`
+- 51: `(blank)`
+- 52: `def candidate_number_from_cid(cid: str) -> int:` - Defines a helper function to turn string IDs like 'C001' into integers like 1.
+- 53: `    """Extract candidate number from CID values like C001, C002, C003."""` - Docstring explaining the purpose of extracting numeric values from IDs.
+- 54: `    match = re.search(r"(\d+)$", cid or "")` - Uses regex to find the sequence of digits at the end of the candidate ID string.
+- 55: `    if not match:` - Checks if no numeric match was found in the provided ID.
+- 56: `        return 0` - Returns zero as a fallback if the ID string does not contain digits.
+- 57: `    return int(match.group(1).lstrip("0") or "0")` - Converts the matched digits to an integer, stripping leading zeros.
+- 58: `(blank)`
+- 59: `(blank)`
+- 60: `def resolve_image_slot(candidate_id: str, configured_slot: int | None = None) -> int:` - Defines a function to determine which image number corresponds to a candidate.
+- 61: `    """Resolve candidate image slot from DB mapping, with CID-number fallback."""` - Docstring explaining the logic of using specific slots or falling back to the CID.
+- 62: `    if configured_slot and configured_slot > 0:` - Checks if a specific slot number was explicitly provided from the database.
+- 63: `        return configured_slot` - Returns the manually configured slot number if it exists and is positive.
+- 64: `    return candidate_number_from_cid(candidate_id)` - Falls back to using the numeric part of the candidate's ID as the slot number.
+- 65: `(blank)`
+- 66: `(blank)`
+- 67: `def parse_plan_image_filename(filename: str) -> tuple[int, int] | None:` - Defines a function to extract candidate and page numbers from image filenames.
+- 68: `    """Parse candidate and page numbers from names like img-c1-2.png."""` - Docstring describing the extraction of metadata from filenames.
+- 69: `    stem = os.path.splitext(filename)[0]` - Removes the file extension (like .png) to focus on the name part of the file.
+- 70: `    match = PLAN_IMAGE_PATTERN.search(stem)` - Searches the filename stem using the previously defined regular expression.
+- 71: `    if not match:` - Checks if the filename format did not match the expected pattern.
+- 72: `        return None` - Returns nothing if the filename is not a valid candidate plan image.
+- 73: `    return int(match.group("candidate")), int(match.group("page"))` - Returns a pair of integers representing the candidate logic ID and the page number.
+- 74: `(blank)`
+- 75: `(blank)`
+- 76: `def get_plan_image_urls(candidate_id: str, configured_slot: int | None = None) -> list[str]:` - Defines a function to return a list of URLs for a candidate's plan documents.
+- 77: `    """Build sorted plan image URLs for a specific candidate."""` - Docstring explaining the process of gathering and sorting plan images.
+- 78: `    candidate_number = resolve_image_slot(candidate_id, configured_slot)` - Determines the target candidate number to look for in the images folder.
+- 79: `    if candidate_number <= 0 or not os.path.isdir(IMAGES_DIR):` - Checks if the candidate number is invalid or if the images directory is missing.
+- 80: `        return []` - Returns an empty list if no images can be found or accessed.
+- 81: `(blank)`
+- 82: `    matches: list[tuple[int, str]] = []` - Initializes a list to store pairs of page numbers and filenames.
+- 83: `    for filename in os.listdir(IMAGES_DIR):` - Iterates through every file found in the local images directory.
+- 84: `        extension = os.path.splitext(filename)[1].lower().lstrip(".")` - Extracts and cleans the file extension for comparison.
+- 85: `        if extension not in SUPPORTED_IMAGE_EXTENSIONS:` - Skips any files that do not have a supported image file extension.
+- 86: `            continue` - Moves to the next file in the directory.
+- 87: `(blank)`
+- 88: `        parsed = parse_plan_image_filename(filename)` - Attempts to parse the candidate and page number from the current filename.
+- 89: `        if not parsed:` - Checks if the filename does not follow the naming convention for plan images.
+- 90: `            continue` - Moves to the next file in the directory.
+- 91: `(blank)`
+- 92: `        mapped_candidate, page = parsed` - Unpacks the parsed candidate number and page number.
+- 93: `        if mapped_candidate == candidate_number:` - Checks if the image belongs to the candidate we are currently interested in.
+- 94: `            matches.append((page, filename))` - Records the page number and filename for later sorting.
+- 95: `(blank)`
+- 96: `    matches.sort(key=lambda item: (item[0], item[1]))` - Sorts the gathered images primarily by page number and secondarily by filename.
+- 97: `    return [url_for("candidate_image", filename=filename) for _, filename in matches]` - Returns a list of browser-accessible URLs for the sorted images.
+- 98: `(blank)`
+- 99: `(blank)`
+- 100: `def get_profile_image_url(candidate_id: str, configured_slot: int | None = None) -> str | None:` - Defines a function to find the main profile picture for a candidate.
+- 101: `    """Resolve profile images named like img-chair1.png by candidate number."""` - Docstring explaining the naming convention for chairperson profile images.
+- 102: `    candidate_number = resolve_image_slot(candidate_id, configured_slot)` - Resolves the candidate's numeric slot for file matching.
+- 103: `    if candidate_number <= 0:` - Checks if the candidate identification number is effectively missing.
+- 104: `        return None` - Returns nothing if the candidate cannot be identified.
+- 105: `(blank)`
+- 106: `    for extension in SUPPORTED_IMAGE_EXTENSIONS:` - Loops through possible extensions like 'jpg' or 'png' to find an existing file.
+- 107: `        filename = f"img-chair{candidate_number}.{extension}"` - Constructs a filename based on the candidate's chair number and the current extension.
+- 108: `        if os.path.isfile(os.path.join(IMAGES_DIR, filename)):` - Checks if a file with this specific name and extension actually exists on the disk.
+- 109: `            return url_for("candidate_image", filename=filename)` - Returns the URL to the image if the file was found.
+- 110: `    return None` - Returns nothing if no matching profile image was found after checking all extensions.
+- 111: `(blank) `
+- 112: `(blank)`
+- 113: `class DBConnection:` - Defines a wrapper class to simplify database interactions and manual management.
+- 114: `    """Small helper that preserves the app's simple execute/fetch style."""` - Docstring describing the class purpose as a connection manager.
+- 115: `(blank)`
+- 116: `    def __init__(self, connection):` - The constructor method that takes a raw MariaDB connection object.
+- 117: `        self.connection = connection` - Stores the raw connection instance inside the wrapper object.
+- 118: `(blank)`
+- 119: `    def cursor(self, *args, **kwargs):` - Helper method to create a database cursor from the inner connection.
+- 120: `        return self.connection.cursor(*args, **kwargs)` - Proxies the cursor creation call to the underlying connection.
+- 121: `(blank)`
+- 122: `    def execute(self, query, params=None):` - A convenient method to run a SQL query and return a cursor in a single step.
+- 123: `        cursor = self.connection.cursor(dictionary=True)` - Creates a cursor that returns rows as Python dictionaries instead of tuples.
+- 124: `        cursor.execute(query, params or ())` - Runs the SQL query against the database with the provided parameters.
+- 125: `        return cursor` - Returns the cursor so the caller can fetch the results of the query.
+- 126: `(blank)`
+- 127: `    def commit(self):` - Persists changes made during a transaction to the database.
+- 128: `        self.connection.commit()` - Calls the raw commit method on the underlying database connection.
+- 129: `(blank)`
+- 130: `    def rollback(self):` - Cancels any changes made during the current database transaction.
+- 131: `        self.connection.rollback()` - Calls the raw rollback method on the underlying database connection.
+- 132: `(blank)`
+- 133: `    def close(self):` - Terminates the connection to the database server.
+- 134: `        self.connection.close()` - Calls the raw close method on the underlying database connection.
+- 135: `(blank)`
+- 136: `(blank)`
+- 137: `def get_db():` - A factory function to create and return a new database connection wrapper.
+- 138: `    """Create a MariaDB connection with dictionary-style rows."""` - Docstring explaining the initialization of the DB connection.
+- 139: `    return DBConnection(mysql.connector.connect(**DB_CONFIG))` - Connects to the database using the defined config and wraps it in the helper class.
+- 140: `(blank)`
+- 141: `(blank)`
+- 142: `def database_is_available() -> bool:` - Function to verify if the application can successfully talk to the database.
+- 143: `    """Check whether MariaDB can be reached with the current settings."""` - Docstring describing the connectivity check.
+- 144: `    try:` - Starts a block to catch potential connection errors.
+- 145: `        connection = mysql.connector.connect(**DB_CONFIG)` - Attempts to establish a connection using the current configuration.
+- 146: `        connection.close()` - Immediately closes the connection if it was successful.
+- 147: `        return True` - Returns True if no error occurred during the connection attempt.
+- 148: `    except MySQLError:` - Catches any database-related errors (like 'Access Denied' or 'Server Not Found').
+- 149: `        return False` - Returns False if the database is unreachable.
+- 150: `(blank)`
+- 151: `(blank)`
+- 152: `def init_db() -> None:` - Function to set up the database tables and initial configuration.
+- 153: `    """Create tables and the minimal default rows needed by the app."""` - Docstring explaining the database schema initialization.
+- 154: `    connection = get_db()` - Establishes a new connection to perform setup tasks.
+- 155: `    cursor = connection.cursor(dictionary=True)` - Gets a cursor for executing SQL statements.
+- 156: `(blank)`
+- 157: `    # Keep schema creation idempotent so the app can restart safely.` - Comment explaining that the SQL is designed to run multiple times without error.
+- 158: `    schema_statements = [` - Initializes a list of SQL strings to create the necessary tables.
+- 159: `        """` - Starts a multi-line string for the 'voters' table schema.
+- 160: `        CREATE TABLE IF NOT EXISTS voters (` - Ensures the table is only created if it doesn't already exist.
+- 161: `            sid VARCHAR(32) PRIMARY KEY,` - Defines a primary key column for the student ID.
+- 162: `            password_hash VARCHAR(255) NOT NULL,` - Defines a column for storing secure password hashes.
+- 163: `            name VARCHAR(255) NOT NULL,` - Defines a column for the voter's full name.
+- 164: `            class CHAR(2) NOT NULL,` - Defines a two-character column for the student's class (e.g., '4A').
+- 165: `            class_no VARCHAR(100) NOT NULL,` - Defines a column for the student's class number or additional ID.
+- 166: `            has_voted TINYINT(1) NOT NULL DEFAULT 0` - Defines a boolean column to track if a voter has cast their ballot.
+- 167: `        )` - Ends the 'voters' table creation statement.
+- 168: `        """,` - Ends the first SQL block in the list.
+- 169: `        """` - Starts a multi-line string for the 'candidates' table schema.
+- 170: `        CREATE TABLE IF NOT EXISTS candidates (` - Ensures the table for chairperson candidates is created only once.
+- 171: `            cid VARCHAR(32) PRIMARY KEY,` - Defines the unique candidate ID as a primary key.
+- 172: `            c_name VARCHAR(255) NOT NULL,` - Stores the name of the candidate.
+- 173: `            c_chair VARCHAR(100) NOT NULL,` - Stores the position name (e.g., 'Chairperson').
+- 174: `            slogan VARCHAR(255) NOT NULL,` - Stores the candidate's campaign slogan.
+- 175: `            logo_url VARCHAR(255) NOT NULL,` - Stores the URL for the candidate's logo image.
+- 176: `            plan_url VARCHAR(255) NOT NULL` - Stores the URL for the candidate's platform or plan image.
+- 177: `        )` - Ends the 'candidates' table creation statement.
+- 178: `        """,` - Ends the second SQL block in the list.
+- 179: `        """` - Starts a block for the 'committee_members' table schema.
+- 180: `        CREATE TABLE IF NOT EXISTS committee_members (` - Ensures the table for campaign team members is created safely.
+- 181: `            member_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,` - Automatically generates a unique ID for every record.
+- 182: `            cid VARCHAR(32) NOT NULL,` - Links this member to a specific candidate ID.
+- 183: `            student_name VARCHAR(255) NOT NULL,` - Stores the name of the committee member.
+- 184: `            role VARCHAR(100) NOT NULL,` - Stores the role of the member (e.g., 'Nominator').
+- 185: `            FOREIGN KEY (cid) REFERENCES candidates (cid) ON DELETE CASCADE` - Deletes team members if the candidate is deleted.
+- 186: `        )` - Ends the 'committee_members' table creation statement.
+- 187: `        """,` - Ends the third SQL block in the list.
+- 188: `        """` - Starts a block for the 'chair_academics' table schema.
+- 189: `        CREATE TABLE IF NOT EXISTS chair_academics (` - Creates a table for candidate academic achievement records.
+- 190: `            acad_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,` - Unique identifier for each academic entry.
+- 191: `            cid VARCHAR(32) NOT NULL,` - Links this academic record to a candidate.
+- 192: `            subject VARCHAR(255) NOT NULL,` - Subject name for the academic record.
+- 193: `            score VARCHAR(50) NOT NULL,` - Score or rating earned in that subject.
+- 194: `            FOREIGN KEY (cid) REFERENCES candidates (cid) ON DELETE CASCADE` - Ensures clean-up if the candidate record is removed.
+- 195: `        )` - Ends the 'chair_academics' table creation statement.
+- 196: `        """,` - Ends the fourth SQL block in the list.
+- 197: `        """` - Starts a block for the 'chair_achievement' table schema.
+- 198: `        CREATE TABLE IF NOT EXISTS chair_achievement (` - Creates a table for general candidate achievements.
+- 199: `            achieve_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,` - Unique identifier for each achievement entry.
+- 200: `            cid VARCHAR(32) NOT NULL,` - Links this achievement to a specific candidate.
+- 201: `            achievement VARCHAR(255) NOT NULL,` - Description of the award or accomplishment.
+- 202: `            FOREIGN KEY (cid) REFERENCES candidates (cid) ON DELETE CASCADE` - Ensures clean-up if the candidate record is removed.
+- 203: `        )` - Ends the 'chair_achievement' table creation statement.
+- 204: `        """,` - Ends the fifth SQL block in the list.
+- 205: `        """` - Starts a block for the 'ballots' table schema.
+- 206: `        CREATE TABLE IF NOT EXISTS ballots (` - Creates a table to record every individual vote cast.
+- 207: `            ballot_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,` - Unique tracking number for each ballot.
+- 208: `            voted_cid VARCHAR(32) NULL,` - Legacy column (now nullable) from before the ranked voting upgrade.
+- 209: `            timestamp DATETIME NOT NULL,` - Records exactly when the vote was submitted.
+- 210: `            is_blank TINYINT(1) NOT NULL DEFAULT 0,` - Flags whether the ballot was submitted without any choices.
+- 211: `            FOREIGN KEY (voted_cid) REFERENCES candidates (cid) ON DELETE RESTRICT` - Prevents deleting a candidate if they have legacy votes.
+- 212: `        )` - Ends the 'ballots' table creation statement.
+- 213: `        """,` - Ends the sixth SQL block in the list.
+- 214: `        """` - Starts a block for the 'vote_rankings' table schema.
+- 215: `        CREATE TABLE IF NOT EXISTS vote_rankings (` - Creates a table to store the choices on a single ranked ballot.
+- 216: `            id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,` - Unique record ID for this specific ranking choice.
+- 217: `            vote_id INT NOT NULL,` - links this ranking to a specific ballot.
+- 218: `            candidate_id VARCHAR(32) NOT NULL,` - Links this choice to a specific candidate.
+- 219: `            \`rank\` INT NOT NULL,` - The numeric priority level assigned by the voter (1 for first choice, etc.).
+- 220: `            FOREIGN KEY (vote_id) REFERENCES ballots (ballot_id) ON DELETE CASCADE,` - Deletes choices if the ballot itself is deleted.
+- 221: `            FOREIGN KEY (candidate_id) REFERENCES candidates (cid) ON DELETE RESTRICT,` - Prevents deleting candidates that are part of cast ballots.
+- 222: `            UNIQUE KEY uq_vote_rank (vote_id, \`rank\`)` - Ensures a single ballot cannot have two candidates at the same rank.
+- 223: `        )` - Ends the 'vote_rankings' table creation statement.
+- 224: `        """,` - Ends the seventh SQL block in the list.
+- 225: `        """` - Starts a block for the 'election_settings' table schema.
+- 226: `        CREATE TABLE IF NOT EXISTS election_settings (` - Creates a table to hold global application flags.
+- 227: `            id INT PRIMARY KEY,` - Primary key for the single settings row.
+- 228: `            voting_open TINYINT(1) NOT NULL DEFAULT 1` - Flag to open (1) or close (0) the voting process.
+- 229: `        )` - Ends the 'election_settings' table creation statement.
+- 230: `        """,` - Ends the eighth SQL block in the list.
+- 231: `        """` - Starts a block for the 'admins' table schema.
+- 232: `        CREATE TABLE IF NOT EXISTS admins (` - Creates a table for administration credentials.
+- 233: `            admin_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,` - Unique identifier for each admin user.
+- 234: `            username VARCHAR(255) NOT NULL UNIQUE,` - Unique login name for the admin dashboard.
+- 235: `            password_hash VARCHAR(255) NOT NULL` - Secured password for the admin user.
+- 236: `        )` - Ends the 'admins' table creation statement.
+- 237: `        """,` - Ends the ninth SQL block in the list.
+- 238: `        """` - Starts a block for the 'candidate_image_slots' table schema.
+- 239: `        CREATE TABLE IF NOT EXISTS candidate_image_slots (` - Table to explicitly map candidates to folder image numbers.
+- 240: `            cid VARCHAR(32) PRIMARY KEY,` - Candidate ID being mapped.
+- 241: `            slot_number INT NOT NULL,` - The designated numeric folder slot for this candidate.
+- 242: `            FOREIGN KEY (cid) REFERENCES candidates (cid) ON DELETE CASCADE` - Cleans up mapping if the candidate is removed.
+- 243: `        )` - Ends the 'candidate_image_slots' table creation statement.
+- 244: `        """,` - Ends the tenth SQL block in the list.
+- 245: `    ]` - Closes the schema_statements list.
+- 246: `(blank)`
+- 247: `    for statement in schema_statements:` - Loops through every SQL creation block defined above.
+- 248: `        cursor.execute(statement)` - Executes the current table creation statement in the database.
+- 249: `(blank)`
+- 250: `    cursor.execute("ALTER TABLE voters MODIFY COLUMN class CHAR(2) NOT NULL")` - Updates older voter tables to ensure class column is constrained to 2 characters.
+- 251: `    cursor.execute("ALTER TABLE ballots MODIFY COLUMN voted_cid VARCHAR(32) NULL")` - Updates older ballot tables to allow the legacy choice column to be empty.
+- 252: `    cursor.execute(` - Starts a query to check for an outdated unique index on ranked votes.
+- 253: `        """` - Multi-line string for the information schema check.
+- 254: `        SELECT COUNT(*) AS count` - Counts matching index records.
+- 255: `        FROM information_schema.statistics` - Accesses the database's metadata table for indexes.
+- 256: `        WHERE table_schema = %s AND table_name = 'vote_rankings' AND index_name = 'uq_vote_candidate'` - Filters for the specific table and index name.
+- 257: `        """,` - Ends the query string.
+- 258: `        (DB_CONFIG["database"],),` - Passes the current database name into the query parameters.
+- 259: `    )` - Closes the index check call.
+- 260: `    if cursor.fetchone()["count"] > 0:` - Checks if the result of the count query is greater than zero.
+- 261: `        cursor.execute("ALTER TABLE vote_rankings DROP INDEX uq_vote_candidate")` - Removes the outdated index if it exists.
+- 262: `(blank)`
+- 263: `    cursor.execute(` - Starts a query to check if the 'is_blank' column exists.
+- 264: `        """` - Multi-line string for the information schema column check.
+- 265: `        SELECT COUNT(*) AS count` - Counts matching column records.
+- 266: `        FROM information_schema.columns` - Accesses the database's metadata table for columns.
+- 267: `        WHERE table_schema = %s AND table_name = 'ballots' AND column_name = 'is_blank'` - Filters for the table and column name.
+- 268: `        """,` - Ends the query string for columns.
+- 269: `        (DB_CONFIG["database"],),` - Passes the current database name into the query parameters.
+- 270: `    )` - Closes the column check call.
+- 271: `    if cursor.fetchone()["count"] == 0:` - Checks if the result shows that the column is missing.
+- 272: `        cursor.execute("ALTER TABLE ballots ADD COLUMN is_blank TINYINT(1) NOT NULL DEFAULT 0")` - Adds the missing column to the ballots table.
+- 273: `(blank)`
+- 274: `    cursor.execute("SELECT COUNT(*) AS count FROM election_settings")` - Queries how many rows exist in the settings table.
+- 275: `    setting_count = cursor.fetchone()["count"]` - Stores the row count in a variable.
+- 276: `    if setting_count == 0:` - Checks if the settings table is currently empty.
+- 277: `        # Start with voting open for the first run.` - Comment explaining the default state.
+- 278: `        cursor.execute("INSERT INTO election_settings (id, voting_open) VALUES (1, 1)")` - Inserts the initial row into the settings table.
+- 279: `(blank)`
+- 280: `    connection.commit()` - Finalizes all schema changes and initial inserts.
+- 281: `    cursor.close()` - Closes the current database cursor.
+- 282: `    connection.close()` - Closes the initialization connection.
+- 283: `(blank)`
+- 284: `(blank)`
+- 285: `def strip_code_fences(text: str) -> str:` - Defines a function to clean up AI-generated text output.
+- 286: `    """Remove markdown fences that AI tools sometimes wrap around SQL."""` - Docstring describing the removal of markdown logic.
+- 287: `    cleaned = text.strip()` - Removes leading and trailing whitespace from the starting text.
+- 288: `    if cleaned.startswith("\`\`\`"):` - Checks if the response begins with a markdown code block marker.
+- 289: `        cleaned = re.sub(r"^\`\`\`(?:sql)?\s*", "", cleaned, flags=re.IGNORECASE)` - Removes the starting block marker and optional 'sql' label.
+- 290: `        cleaned = re.sub(r"\s*\`\`\`$", "", cleaned)` - Removes the ending block marker.
+- 291: `    return cleaned.strip()` - Returns the final text without boundaries or extra spaces.
+- 292: `(blank)`
+- 293: `(blank)`
+- 294: `def is_read_only_sql(sql: str) -> bool:` - Defines a function to validate that a SQL string is safe to execute.
+- 295: `    """Allow only a single read-only SQL statement."""` - Docstring explaining the security check for the query assistant.
+- 296: `    statement = sql.strip().rstrip(";")` - Cleans the SQL string and removes any trailing semicolon.
+- 297: `    if not statement:` - Checks if the resulting string is empty.
+- 298: `        return False` - Rejects empty or whitespace-only strings.
+- 299: `    if ";" in statement:` - Checks if the string attempts to perform multiple commands using separators.
+- 300: `        return False` - Rejects any SQL string containing more than one statement.
+- 301: `    if not re.match(r"^(select|with)\b", statement, flags=re.IGNORECASE):` - Checks if the statement begins with safe read-only keywords.
+- 302: `        return False` - Rejects statements that do not start with SELECT or WITH.
+- 303: `    forbidden = r"\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|replace|call|set)\b"` - Defines a list of keywords associated with data modification.
+- 304: `    return re.search(forbidden, statement, flags=re.IGNORECASE) is None` - Returns True only if no forbidden keywords are found in the statement.
+- 305: `(blank)`
+- 306: `(blank)`
+- 307: `def generate_sql_with_ai(prompt: str) -> str:` - Defines a function to get a SQL query from an external AI model.
+- 308: `    """Generate a read-only SQL statement from an admin question using an external AI model."""` - Docstring explaining AI SQL generation.
+- 309: `    prompt = prompt.strip()` - Removes extra spaces from the user's question.
+- 310: `    if not prompt:` - Checks if the user's question is empty.
+- 311: `        raise ValueError("Please enter a question for the database assistant.")` - Errors if there is nothing to process.
+- 312: `    if not AI_SQL_API_KEY:` - Checks if the environment is missing the necessary API keys.
+- 313: `        raise ValueError("AI SQL is not configured. Set OPENAI_API_KEY or OPENROUTER_API_KEY in your environment.")` - Errors if the feature is unconfigured.
+- 314: `(blank)`
+- 315: `    client_kwargs = {"api_key": AI_SQL_API_KEY}` - Prepares the basic configuration for the OpenAI-compatible client.
+- 316: `    if AI_SQL_BASE_URL:` - Checks if a custom base URL (like OpenRouter) was provided.
+- 317: `        client_kwargs["base_url"] = AI_SQL_BASE_URL` - Adds the base URL to the client configuration.
+- 318: `    client = OpenAI(**client_kwargs)` - Initializes the AI client with the prepared settings.
+- 319: `(blank)`
+- 320: `    completion = client.chat.completions.create(` - Sends a request to the AI model to generate a response.
+- 321: `        model=AI_SQL_MODEL,` - Tells the AI which model to use from the configuration.
+- 322: `        temperature=0,` - Sets temperature to 0 to ensure the SQL output is repetitive and precise.
+- 323: `        messages=[` - Starts the message history for the AI conversation.
+- 324: `            {` - Starts the system instruction block.
+- 325: `                "role": "system",` - Identifies this message as a guiding system prompt.
+- 326: `                "content": (` - Starts the detailed configuration for how the AI should behave.
+- 327: `                    "You are a SQL assistant for a school election platform using MariaDB. "` - Sets the persona and technical context.
+- 328: `                    "Generate exactly one read-only SQL query and output SQL only with no markdown, no comments, and no explanation. "` - Constrains output format.
+- 329: `                    "If the user's request is unrelated to this database or cannot be answered from this schema, output exactly: unrelated "` - Defines the fallback protocol.
+- 330: `                    "Use only SELECT or WITH. Never output INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE, GRANT, REVOKE, REPLACE, CALL, SET, or multiple statements. "` - Rejects modification code.
+- 331: `                    "Domain semantics: The election is single-position for student association chairperson. In user language, chairman, chairmen, and chairperson mean the same role. "` - Explains terminology.
+- 332: `                    "Each record in candidates represents one candidate running for this single chairperson position. "` - Explains the high-level data model.
+- 333: `                    "Table voters: sid (PK), password_hash, name, class (CHAR(2), e.g. 4A), class_no, has_voted (0/1). "` - Describes the voter schema.
+- 334: `                    "Table candidates: cid (PK), c_name (candidate name), c_chair (position label, usually Chairperson), slogan, logo_url, plan_url. "` - Describes the candidate schema.
+- 335: `                    "Table ballots: ballot_id (PK), voted_cid (deprecated nullable legacy field), timestamp (vote time), is_blank (0/1). Each row is one submitted ballot. "` - Describes the ballot schema.
+- 336: `                    "Table vote_rankings: id (PK), vote_id (FK to ballots.ballot_id), candidate_id (FK to candidates.cid), rank (integer; lower means higher preference). "` - Describes the ranking schema.
+- 337: `                    "Table committee_members: member_id (PK), cid (FK to candidates.cid), student_name, role. This stores campaign team members for each candidate. "` - Describes teams.
+- 338: `                    "Table chair_academics: acad_id (PK), cid (FK to candidates.cid), subject, score. This stores academic records for each candidate's chairperson profile. "` - Describes grades.
+- 339: `                    "Table chair_achievement: achieve_id (PK), cid (FK to candidates.cid), achievement. This stores achievements for each candidate's chairperson profile. "` - Describes awards.
+- 340: `                    "Table election_settings: id (PK, single row id=1), voting_open (0/1). "` - Describes settings.
+- 341: `                    "Table admins: admin_id (PK), username, password_hash. "` - Describes admin users.
+- 342: `                    "Relationship summary: candidates 1-to-many committee_members, chair_academics, chair_achievement, and vote_rankings. ballots 1-to-many vote_rankings via ballots.ballot_id = vote_rankings.vote_id. "` - Explains joins.
+- 343: `                    "voters.has_voted indicates whether that voter has cast a ballot, but ballots does not store sid. "` - Clarifies voter anonymity.
+- 344: `                    "For first-preference totals, join candidates to vote_rankings filtered at rank=1 and then to ballots with is_blank=0. "` - Provides a specific algorithmic logic for counting.
+- 345: `                    "Prefer stable output ordering with ORDER BY for lists."` - Ensures consistent display of results.
+- 346: `                ),` - Ends system prompt content string.
+- 347: `            },` - Ends system instruction block.
+- 348: `            {"role": "user", "content": prompt},` - Passes the actual admin question into the conversation.
+- 349: `        ],` - Ends the message array.
+- 350: `    )` - Closes the chat completion request.
+- 351: `(blank)`
+- 352: `    content = completion.choices[0].message.content if completion.choices else ""` - Extracts the raw text response from the AI model.
+- 353: `    cleaned = strip_code_fences(content or "")` - Passes the response through the markdown cleaner.
+- 354: `    if not cleaned:` - Checks if the AI returned an empty or invalid response.
+- 355: `        raise ValueError("AI did not return a SQL query. Please try again.")` - Errors if no SQL was produced.
+- 356: `    return cleaned` - Returns the final, cleaned SQL string.
+- 357: `(blank)`
+- 358: `(blank)`
+- 359: `def execute_read_only_sql(sql: str):` - Defines a function to run the AI's SQL and return structured results.
+- 360: `    """Execute a validated read-only SQL query and return rows plus column names."""` - Docstring explaining the execution and result formatting.
+- 361: `    connection = get_db()` - Establishes a connection to the database.
+- 362: `    cursor = connection.execute(sql.strip().rstrip(";"))` - Runs the AI-generated SQL query.
+- 363: `    rows = cursor.fetchall()` - Retrieves every row returned by the database.
+- 364: `    columns = [column[0] for column in cursor.description] if cursor.description else []` - Extracts column names from the cursor's metadata.
+- 365: `    connection.close()` - Closes the database connection.
+- 366: `    return columns, [dict(row) for row in rows]` - Returns the column list and a list of dictionary-formatted rows.
+- 367: `(blank)`
+- 368: `(blank)`
+- 369: `def parse_ranked_choices(raw: str) -> list[str]:` - Defines a helper to handle the raw string from the jQuery frontend.
+- 370: `    """Parse ranked candidate IDs from a comma-separated hidden form field."""` - Docstring for parsing the ranked list.
+- 371: `    return [item.strip() for item in (raw or "").split(",") if item.strip()]` - Splits a string like 'C1,C2' into a clean list of IDs.
+- 372: `(blank)`
+- 373: `(blank)`
+- 374: `def build_irv_summary(connection: DBConnection) -> dict:` - Defines the core Instant-Runoff Voting logic engine.
+- 375: `    """Compute round-by-round Instant-Runoff Voting results from ranked ballots."""` - Docstring for IRV calculation.
+- 376: `    candidate_rows = connection.execute(` - Queries for every valid candidate currently in the race.
+- 377: `        "SELECT cid, c_name FROM candidates ORDER BY c_name ASC"` - SQL to get names and IDs sorted alphabetically.
+- 378: `    ).fetchall()` - Fetches all candidate records.
+- 379: `    candidate_ids = [row["cid"] for row in candidate_rows]` - Creates a simple list of every candidate's ID.
+- 380: `    candidate_name_by_id = {row["cid"]: row["c_name"] for row in candidate_rows}` - Creates a map to quickly look up a candidate's name from their ID.
+- 381: `(blank)`
+- 382: `    ranking_rows = connection.execute(` - Queries the complete set of ranked choices cast by voters.
+- 383: `        """` - Multi-line SQL string for loading all preference data.
+- 384: `        SELECT vr.vote_id, vr.candidate_id, vr.\`rank\`` - Selects the ballot ID, the candidate, and their priority on that ballot.
+- 385: `        FROM vote_rankings vr` - Look in the rankings table.
+- 386: `        JOIN ballots b ON b.ballot_id = vr.vote_id` - Joins to the main ballots table to check ballot status.
+- 387: `        WHERE COALESCE(b.is_blank, 0) = 0` - Ignores any ballots that the voter marked as blank.
+- 388: `        ORDER BY vr.vote_id ASC, vr.\`rank\` ASC` - Groups records by ballot and orders preferences.
+- 389: `        """` - Ends the query for preference data.
+- 390: `    ).fetchall()` - Fetches every individual preference from the rankings table.
+- 391: `(blank)`
+- 392: `    ballots_by_id: dict[int, list[str]] = {}` - Initializes a storage container to rebuild full preference lists for each ballot.
+- 393: `    for row in ranking_rows:` - Iterates through every preference row from the database.
+- 394: `        ballots_by_id.setdefault(int(row["vote_id"]), []).append(row["candidate_id"])` - Groups candidate IDs into lists representing specific individual ballots.
+- 395: `(blank)`
+- 396: `    blank_ballots = connection.execute(` - Queries for the total number of blank votes submitted.
+- 397: `        "SELECT COUNT(*) AS count FROM ballots WHERE COALESCE(is_blank, 0) = 1"` - SQL count for blank ballots.
+- 398: `    ).fetchone()["count"]` - Stores the count of blank ballots.
+- 399: `(blank)`
+- 400: `    active_candidates = set(candidate_ids)` - Starts the IRV process with every candidate being 'active' (not yet eliminated).
+- 401: `    rounds: list[dict] = []` - Initializes a list to store data for each round of the elimination process.
+- 402: `    winner_cid = None` - Variable to store the ID of the candidate who eventually reaches a majority.
+- 403: `    winner_votes = 0` - Variable to store the final vote tally for the winner.
+- 404: `    final_active_votes = 0` - Variable to track how many ballots still have valid candidates in later rounds.
+- 405: `    round_number = 1` - Tracks the current round index.
+- 406: `(blank)`
+- 407: `    while active_candidates:` - Continues the loop as long as there are candidates left to be eliminated.
+- 408: `        tally = {cid: 0 for cid in active_candidates}` - Resets all active candidates to zero votes at the start of the round.
+- 409: `        allocated_candidate_by_vote: dict[int, str] = {}` - Tracks which candidate currently receives a specific ballot's support in this round.
+- 410: `        exhausted_ballots = 0` - Tracks ballots where all voter choices have been eliminated from the race.
+- 411: `(blank)`
+- 412: `        for vote_id, preferences in ballots_by_id.items():` - Iterates through every submitted ranked ballot.
+- 413: `            selected = next((cid for cid in preferences if cid in active_candidates), None)` - Finds the highest-ranked candidate on this ballot who hasn't been eliminated.
+- 414: `            if selected is None:` - Checks if NO candidates from this voter's list are still in the race.
+- 415: `                exhausted_ballots += 1` - Increments the exhausted count for this ballot.
+- 416: `                continue` - Skips to the next ballot.
+- 417: `            tally[selected] += 1` - Awards one vote to the top 'still active' candidate choice on this ballot.
+- 418: `            allocated_candidate_by_vote[vote_id] = selected` - Remembers that this ballot went to this specific candidate.
+- 419: `(blank)`
+- 420: `        active_votes = sum(tally.values())` - Calculates the total number of valid votes cast in this specific round.
+- 421: `        final_active_votes = active_votes` - Updates the record for total active votes for percentage calculations later.
+- 422: `        threshold = (active_votes // 2) + 1 if active_votes > 0 else 1` - Calculates the number of votes needed for a majority (> 50%).
+- 423: `(blank)`
+- 424: `        round_totals = [` - Prepares a list of objects containing candidate IDs, names, and current vote counts.
+- 425: `            {` - Starts a dictionary for one candidate's performance in this round.
+- 426: `                "cid": cid,` - Stores candidate ID.
+- 427: `                "name": candidate_name_by_id[cid],` - Looks up candidate name.
+- 428: `                "votes": tally.get(cid, 0),` - Retrieves current vote count (handling zero for eliminated candidates).
+- 429: `            }` - Ends the candidate's round performance object.
+- 430: `            for cid in candidate_ids` - Repeats for every candidate in the database.
+- 431: `        ]` - Closes the round_totals list.
+- 432: `(blank)`
+- 433: `        ordered_active = sorted(active_candidates, key=lambda cid: (-tally[cid], cid))` - Ranks active candidates by vote count to find the leaders.
+- 434: `        leading_cid = ordered_active[0] if ordered_active else None` - Identifies the candidate currently at the top of the leaderboard.
+- 435: `        leading_votes = tally[leading_cid] if leading_cid else 0` - Retrieves how many votes the current leader has.
+- 436: `(blank)`
+- 437: `        if leading_cid and leading_votes >= threshold:` - Checks if the leader has reached the majority threshold (successfully winning).
+- 438: `            winner_cid = leading_cid` - Declares the leader as the final winner.
+- 439: `            winner_votes = leading_votes` - Records the final vote count for the winner.
+- 440: `            rounds.append(` - Records this final round's statistics into the summary list.
+- 441: `                {` - Starts the final round data object.
+- 442: `                    "round": round_number,` - Stores round number.
+- 443: `                    "totals": round_totals,` - Stores details for every candidate.
+- 444: `                    "eliminated_cid": None,` - No one is eliminated if a winner is found.
+- 445: `                    "eliminated_name": None,` - No elimination name.
+- 446: `                    "transferred_votes": 0,` - No vote transfer occurred.
+- 447: `                    "exhausted_ballots": exhausted_ballots,` - Stores current round's tally of dead-end ballots.
+- 448: `                    "active_votes": active_votes,` - Stores the valid vote total for this round.
+- 449: `                    "majority_threshold": threshold,` - Records what was required to win this round.
+- 450: `                    "winner_cid": winner_cid,` - Identifies that a winner was officially reached here.
+- 451: `                }` - Ends final round data object.
+- 452: `            )` - Closes list append call.
+- 453: `            break` - Exits the elimination loop as the race is now over.
+- 454: `(blank)`
+- 455: `        if len(active_candidates) == 1:` - Check for a special case where only one candidate remains even without a clear majority.
+- 456: `            winner_cid = leading_cid` - Declares the last person standing as the winner.
+- 457: `            winner_votes = leading_votes` - Records their final vote count.
+- 458: `            rounds.append(` - Records the statistics for this final standing.
+- 459: `                {` - Starts round data object.
+- 460: `                    "round": round_number,` - Stores round number.
+- 461: `                    "totals": round_totals,` - Stores details for every candidate.
+- 462: `                    "eliminated_cid": None,` - No one was eliminated in this final step.
+- 463: `                    "eliminated_name": None,` - No elimination name.
+- 464: `                    "transferred_votes": 0,` - No vote transfer occurred.
+- 465: `                    "exhausted_ballots": exhausted_ballots,` - Records total exhausted ballots.
+- 466: `                    "active_votes": active_votes,` - Records total active votes.
+- 467: `                    "majority_threshold": threshold,` - Records required votes.
+- 468: `                    "winner_cid": winner_cid,` - Declares this as the winning round.
+- 469: `                }` - Ends round data object.
+- 470: `            )` - Closes list append call.
+- 471: `            break` - Exits the loop.
+- 472: `(blank)`
+- 473: `        lowest_votes = min(tally[cid] for cid in active_candidates) if active_candidates else 0` - Finds the minimum number of votes held by any non-eliminated candidate.
+- 474: `        lowest_candidates = sorted([cid for cid in active_candidates if tally[cid] == lowest_votes])` - Finds all candidates tied for last place.
+- 475: `        eliminated_cid = lowest_candidates[0]` - Selects one person from the last-place group to be eliminated (usually based on ID sort).
+- 476: `        next_active = set(active_candidates)` - Clones the current active candidate set.
+- 477: `        next_active.remove(eliminated_cid)` - Officially removes the last-place person for the next round.
+- 478: `(blank)`
+- 479: `        transferred_votes = 0` - Initializes tracking for how many of the eliminated person's votes move to other people.
+- 480: `        for vote_id, preferences in ballots_by_id.items():` - Re-evaluates every ballot to track the migration of support.
+- 481: `            current_choice = allocated_candidate_by_vote.get(vote_id)` - Checks who received this ballot in the current round.
+- 482: `            if current_choice != eliminated_cid:` - If the voter supported someone who is still in the race, no transfer happens.
+- 483: `                continue` - Skips this ballot.
+- 484: `            next_choice = next((cid for cid in preferences if cid in next_active), None)` - Finds the voter's next preference among the candidates remaining for next round.
+- 485: `            if next_choice is not None:` - Checks if the voter provided a backup choice that is still in the race.
+- 486: `                transferred_votes += 1` - Records that this vote will successfully move to someone else in the next round.
+- 487: `(blank)`
+- 488: `        rounds.append(` - Saves the outcome of this elimination round.
+- 489: `            {` - Starts elimination round data object.
+- 490: `                "round": round_number,` - Stores round index.
+- 491: `                "totals": round_totals,` - Stores everybody's score for the round record.
+- 492: `                "eliminated_cid": eliminated_cid,` - Identifies specifically who is being removed.
+- 493: `                "eliminated_name": candidate_name_by_id[eliminated_cid],` - Converts the eliminated ID into a human-readable name.
+- 494: `                "transferred_votes": transferred_votes,` - Records how many people saw their support grow from this elimination.
+- 495: `                "exhausted_ballots": exhausted_ballots,` - Records ballots that became invalid in this round.
+- 496: `                "active_votes": active_votes,` - Records total valid votes counted this round.
+- 497: `                "majority_threshold": threshold,` - Records what was needed but not reached.
+- 498: `                "winner_cid": None,` - Marks that no one reached a winning majority yet.
+- 499: `            }` - Ends round data object.
+- 500: `        )` - Closes list append call.
+- 501: `(blank)`
+- 502: `        active_candidates = next_active` - Replaces the main list of contenders with the reduced list for the next iteration.
+- 503: `        round_number += 1` - Increments the round counter for the next loop.
+- 504: `(blank)`
+- 505: `    winner_name = candidate_name_by_id[winner_cid] if winner_cid else None` - Retrieves the final winner's human-readable name.
+- 506: `    winner_percentage = round((winner_votes / final_active_votes) * 100, 1) if final_active_votes else 0.0` - Calculates the final victory margin as a percentage.
+- 507: `(blank)`
+- 508: `    return {` - Returns the comprehensive IRV report dictionary.
+- 509: `        "rounds": rounds,` - The detailed round-by-round history.
+- 510: `        "winner_cid": winner_cid,` - Final winner ID.
+- 511: `        "winner_name": winner_name,` - Final winner name.
+- 512: `        "winner_votes": winner_votes,` - Final vote count for the winner.
+- 513: `        "winner_percentage": winner_percentage,` - Final victory percentage.
+- 514: `        "total_rounds": len(rounds),` - Total number of elimination steps taken.
+- 515: `        "blank_ballots": int(blank_ballots),` - Total blank ballots cast in the whole election.
+- 516: `        "ranked_ballots": len(ballots_by_id),` - Total ballots where choices were actually made.
+- 517: `        "total_ballots": int(blank_ballots) + len(ballots_by_id),` - Total turnout count.
+- 518: `    }` - Ends return dictionary.
+- 519: `(blank)`
+- 520: `(blank)`
+- 521: `def fetch_candidate_profile(candidate_id: str) -> dict:` - Defines a function to gather all database facts about a candidate for the essay generator.
+- 522: `    """Load the candidate profile, committee, academics, and achievements."""` - Docstring describing the data gathering process.
+- 523: `    connection = mysql.connector.connect(**DB_CONFIG)` - Connects to the database to retrieve data.
+- 524: `    cursor = connection.cursor(dictionary=True)` - Gets a cursor for execution.
+- 525: `(blank)`
+- 526: `    cursor.execute("SELECT * FROM candidates WHERE cid = %s", (candidate_id,))` - Queries for basic information about the specific candidate.
+- 527: `    candidate = cursor.fetchone()` - Retrieves the single candidate record.
+- 528: `    if candidate is None:` - Checks if the ID provided does not match any existing candidate.
+- 529: `        cursor.close()` - Closes the cursor for cleanup.
+- 530: `        connection.close()` - Disconnects from the database.
+- 531: `        raise ValueError(f"Candidate '{candidate_id}' was not found.")` - Errors if the candidate doesn't exist.
+- 532: `(blank)`
+- 533: `    cursor.execute(` - Queries for the candidate's campaign team members.
+- 534: `        "SELECT student_name, role FROM committee_members WHERE cid = %s ORDER BY member_id ASC",` - SQL string for members.
+- 535: `        (candidate_id,),` - Passes ID into the parameter.
+- 536: `    )` - Closes execute call.
+- 537: `    committee_members = cursor.fetchall()` - Retrieves the list of team members.
+- 538: `(blank)`
+- 539: `    cursor.execute(` - Queries for the candidate's academic accomplishments.
+- 540: `        "SELECT subject, score FROM chair_academics WHERE cid = %s ORDER BY acad_id ASC",` - SQL string for grades.
+- 541: `        (candidate_id,),` - Passes ID into the parameter.
+- 542: `    )` - Closes execute call.
+- 543: `    academics = cursor.fetchall()` - Retrieves the list of grades.
+- 544: `(blank)`
+- 545: `    cursor.execute(` - Queries for general achievements.
+- 546: `        "SELECT achievement FROM chair_achievement WHERE cid = %s ORDER BY achieve_id ASC",` - SQL string for awards.
+- 547: `        (candidate_id,),` - Passes ID into the parameter.
+- 548: `    )` - Closes execute call.
+- 549: `    achievements = cursor.fetchall()` - Retrieves the list of achievements.
+- 550: `(blank)`
+- 551: `    cursor.close()` - Closes the cursor.
+- 552: `    connection.close()` - Closes the connection.
+- 553: `(blank)`
+- 554: `    return {` - Returns the assembled profile as a combined dictionary.
+- 555: `        "candidate": candidate,` - Basic info entry.
+- 556: `        "committee_members": committee_members,` - Team entry.
+- 557: `        "academics": academics,` - Academic entry.
+- 558: `        "achievements": achievements,` - Achievement entry.
+- 559: `    }` - Ends profile dictionary.
+- 560: `(blank)`
+- 561: `(blank)`
+- 562: `def join_with_and(items: list[str]) -> str:` - Defines a utility to format lists into readable sentences.
+- 563: `    """Join short phrases into a natural language list."""` - Docstring for string formatting helper.
+- 564: `    if not items:` - Checks if there are no items to join.
+- 565: `        return ""` - Returns nothing for an empty list.
+- 566: `    if len(items) == 1:` - Checks if there is exactly one item.
+- 567: `        return items[0]` - Returns the single item by itself.
+- 568: `    if len(items) == 2:` - Checks if there are exactly two items.
+- 569: `        return f"{items[0]} and {items[1]}"` - Joins them with 'and' (e.g., 'A and B').
+- 570: `    return ", ".join(items[:-1]) + f", and {items[-1]}"` - Formats three or more items with commas and an Oxford comma.
+- 571: `(blank)`
+- 572: `(blank)`
+- 573: `def build_candidate_essay_prompt(profile: dict) -> str:` - Defines a function to summarize candidate data for the AI's user prompt.
+- 574: `    """Build the user prompt for candidate essay generation."""` - Docstring for prompt construction.
+- 575: `    candidate = profile["candidate"]` - Extracts basic info from the profile dictionary.
+- 576: `    committee_members = profile["committee_members"]` - Extracts team info.
+- 577: `    academics = profile["academics"]` - Extracts academic info.
+- 578: `    achievements = profile["achievements"]` - Extracts award info.
+- 579: `(blank)`
+- 580: `    committee_summary = join_with_and(` - Formats the top committee people into a single sentence part.
+- 581: `        [f"{member['student_name']} as {member['role']}" for member in committee_members[:3]]` - Limits to first 3 members.
+- 582: `    )` - Closes join call.
+- 583: `    academic_summary = join_with_and(` - Formats the top subjects into a phrase.
+- 584: `        [f"{record['subject']} ({record['score']})" for record in academics[:3]]` - Limits to first 3 subjects.
+- 585: `    )` - Closes join call.
+- 586: `    achievement_summary = join_with_and(` - Formats the top awards into a phrase.
+- 587: `        [item["achievement"] for item in achievements[:3]]` - Limits to first 3 awards.
+- 588: `    )` - Closes join call.
+- 589: `(blank)`
+- 590: `    return (` - Assembles the final paragraph describing candidate facts.
+- 591: `        f"Candidate name: {candidate['c_name']}. Position: {candidate['c_chair']}. Slogan: {candidate['slogan']}. "` - Core identity info.
+- 592: `        f"Committee summary: {committee_summary or 'No committee members listed'}. "` - Campaign team details.
+- 593: `        f"Academic summary: {academic_summary or 'No academic records listed'}. "` - Educational details.
+- 594: `        f"Achievement summary: {achievement_summary or 'No achievements listed'}. "` - Success details.
+- 595: `    )` - Closes return string assembly.
+- 596: `(blank)`
+- 597: `(blank)`
+- 598: `def generate_candidate_essay(profile: dict) -> str:` - Defines a function to call the external essay generation service.
+- 599: `    """Generate a three-paragraph candidate essay with a hosted OpenRouter model."""` - Docstring for AI essay generation.
+- 600: `    if not OPENROUTER_API_KEY:` - Checks if the API key for essay generation is missing.
+- 601: `        raise ValueError("Candidate essay generation is not configured. Set OPENROUTER_API_KEY in your environment.")` - Errors if unconfigured.
+- 602: `(blank)`
+- 603: `    system_prompt = (` - Defines instructions for the AI on how to write the essay.
+- 604: `        "You are writing a persuasive school election essay. "` - Sets tone and purpose.
+- 605: `        "Return exactly three paragraphs and nothing else. "` - Constrains structure.
+- 606: `        "Paragraph 1 must introduce the candidate. "` - Defines paragraph one.
+- 607: `        "Paragraph 2 must introduce the chairperson himself using the academic, committee, and achievement information. "` - Defines paragraph two.
+- 608: `        "Paragraph 3 must explain why students should vote for him. "` - Defines paragraph three.
+- 609: `        "Use he/him pronouns. "` - Constrains language.
+- 610: `        "Do not use headings, bullets, numbering, or markdown."` - Final formatting constraints.
+- 611: `    )` - Closes system prompt assembly.
+- 612: `    user_prompt = build_candidate_essay_prompt(profile)` - Gets the facts about this specific candidate as the user message.
+- 613: `    request_body = {` - Prepares the JSON schema for the web request to OpenRouter.
+- 614: `        "model": OPENROUTER_ESSAY_MODEL,` - Specifies the model from environment configuration.
+- 615: `        "temperature": 0.7,` - Sets creativity level (slightly higher than SQL).
+- 616: `        "messages": [` - Starts the conversation array.
+- 617: `            {"role": "system", "content": system_prompt},` - Passes initial writing rules.
+- 618: `            {"role": "user", "content": user_prompt},` - Passes the candidate facts.
+- 619: `        ],` - Ends conversation array.
+- 620: `    }` - Ends request body dictionary.
+- 621: `    request_object = urllib_request.Request(` - Prepares the actual HTTP POST request object.
+- 622: `        f"{OPENROUTER_API_BASE}/chat/completions",` - Uses the base URL for the completions endpoint.
+- 623: `        data=json.dumps(request_body).encode("utf-8"),` - Converts the JSON body into binary data for the network.
+- 624: `        headers={` - Sets required technical headers for authentication.
+- 625: `            "Content-Type": "application/json",` - Declares that we are sending JSON data.
+- 626: `            "Authorization": f"Bearer {OPENROUTER_API_KEY}",` - Authenticates using the configured API key.
+- 627: `        },` - Ends headers dictionary.
+- 628: `        method="POST",` - Specifies that this is a data-submission request.
+- 629: `    )` - Closes request object creation.
+- 630: `(blank)`
+- 631: `    try:` - Starts a networking block that might fail due to timeout or outages.
+- 632: `        with urllib_request.urlopen(request_object, timeout=60) as response:` - Sends the request and waits up to 60 seconds for a reply.
+- 633: `            payload = json.loads(response.read().decode("utf-8"))` - Reads and parses the resulting JSON from the server.
+- 634: `    except (urllib_error.URLError, TimeoutError, ValueError) as exc:` - Catches any communication or data conversion failures.
+- 635: `        raise ValueError(` - Converts technical errors into descriptive user-facing errors.
+- 636: `            f"Candidate essay generation failed. Check that OPENROUTER_API_KEY is valid and that the model '{OPENROUTER_ESSAY_MODEL}' is available on {OPENROUTER_API_BASE}."` - Provides troubleshooting tips.
+- 637: `        ) from exc` - Links the original exception for debugging if needed.
+- 638: `(blank)`
+- 639: `    choices = payload.get("choices", []) if isinstance(payload, dict) else []` - Navigates the OpenRouter response object to find choices.
+- 640: `    essay = ""` - Initializes an empty placeholder for the result.
+- 641: `    if choices and isinstance(choices[0], dict):` - Verifies that the AI actually returned at least one option.
+- 642: `        message = choices[0].get("message", {})` - Locates the message inside the choice.
+- 643: `        if isinstance(message, dict):` - Verifies the message content is valid.
+- 644: `            essay = message.get("content", "") or ""` - Extracts the actual generated text.
+- 645: `    essay = essay.strip()` - Removes leading/trailing trash from AI output.
+- 646: `    if not essay:` - Checks if the AI output effectively resulted in nothing.
+- 647: `        raise ValueError("The essay model returned no text.")` - Errors if the generative process failed to write anything.
+- 648: `    return essay` - Returns the final 3-paragraph text.
+- 649: `(blank)`
+- 650: `(blank)`
+- 651: `@app.before_request` - A global Flask hook that runs logic before every single browser request.
+- 652: `def block_requests_when_database_is_down():` - Logic to prevent the whole app from crashing when MariaDB is unavailable.
+- 653: `    # Keep the Flask server reachable and show a friendly message if MariaDB is offline.` - Explanatory comment.
+- 654: `    if request.endpoint in {None, "static", "database_status"}:` - Allows static images and the status page through even if DB is down.
+- 655: `        return None` - Returning None tells Flask to continue with the request normally.
+- 656: `    if not database_is_available():` - Runs the connectivity check.
+- 657: `        return (` - Stops normal request processing and returns an error page instead.
+- 658: `            render_template(` - Displays the 'database_error.html' template.
+- 659: `                "database_error.html",` - Specifically chosen file.
+- 660: `                db_host=DB_CONFIG["host"],` - Passes current host info for debugging.
+- 661: `                db_port=DB_CONFIG["port"],` - Passes current port info for debugging.
+- 662: `                db_name=DB_CONFIG["database"],` - Passes current database name for debugging.
+- 663: `            ),` - Closes template call.
+- 664: `            503,` - Sets the HTTP status to 503 (Service Unavailable).
+- 665: `        )` - Closes return tuple.
+- 666: `    return None` - Continues normal operation if database is healthy.
+- 667: `(blank)`
+- 668: `(blank)`
+- 669: `def login_required(view):` - Defines a 'decorator' to protect page routes from anonymous users.
+- 670: `    """Allow access only when a voter session exists."""` - Docstring for security wrapper.
+- 671: `    @wraps(view)` - Ensures that the original function's name and identity are kept after wrapping.
+- 672: `    def wrapper(*args, **kwargs):` - The new version of the function that performs the check.
+- 673: `        if "voter_sid" not in session:` - Checks the encrypted cookie to see if 'voter_sid' was previously set.
+- 674: `            return redirect(url_for("login"))` - Kicks the user out to the login page if they are not logged in.
+- 675: `        return view(*args, **kwargs)` - Allows the original page function to run if the user is logged in.
+- 676: `(blank)`
+- 677: `    return wrapper` - Returns the secured function.
+- 678: `(blank)`
+- 679: `(blank)`
+- 680: `def admin_required(view):` - Defines a security wrapper specifically for the administration dashboard.
+- 681: `    """Allow access only when an admin session exists."""` - Docstring for admin security.
+- 682: `    @wraps(view)` - Preserves original function metadata.
+- 683: `    def wrapper(*args, **kwargs):` - The logic for verifying admin credentials.
+- 684: `        if not session.get("admin_logged_in"):` - Checks the cookie for the specific 'admin' flag.
+- 685: `            return redirect(url_for("admin_login"))` - Kicks unauthorized users back to the dedicated admin login.
+- 686: `        return view(*args, **kwargs)` - Proceed to the dashboard if authorized.
+- 687: `(blank)`
+- 688: `    return wrapper` - Returns the admin-only protected function.
+- 689: `(blank)`
+- 690: `(blank)`
+- 691: `def election_is_open() -> bool:` - Simple lookup to check if voting is currently permitted.
+- 692: `    """Read current election status from settings table."""` - Docstring for settings check.
+- 693: `    connection = get_db()` - Opens a database connection.
+- 694: `    setting = connection.execute("SELECT voting_open FROM election_settings WHERE id = 1").fetchone()` - Fetches the single status row.
+- 695: `    connection.close()` - Closes the connection.
+- 696: `    return bool(setting["voting_open"]) if setting else False` - Returns True/False status, defaulting to False if table is empty.
+- 697: `(blank)`
+- 698: `(blank)`
+- 699: `@app.route("/")` - Sets up the entry point (root URL) for the web server.
+- 700: `def index():` - Redirects users to the most appropriate starting page based on their login state.
+- 701: `    # Route users directly to the correct landing page based on session.` - Explanatory comment.
+- 702: `    if session.get("admin_logged_in"):` - Checks if user is already an admin.
+- 703: `        return redirect(url_for("admin_results"))` - Sends admins straight to the results dashboard.
+- 704: `    if session.get("voter_sid"):` - Checks if user is already a logged-in student.
+- 705: `        return redirect(url_for("home"))` - Sends students to the profile/vote landing page.
+- 706: `    return redirect(url_for("login"))` - Sends unauthenticated users to the default login page.
+- 707: `(blank)`
+- 708: `(blank)`
+- 709: `@app.route("/database-status")` - Defines a URL to check if MariaDB is currently reachable.
+- 710: `def database_status():` - Page for diagnostics.
+- 711: `    # Simple page for checking whether MariaDB is reachable.` - Comment explaining diagnostic purpose.
+- 712: `    return render_template(` - Displays status information.
+- 713: `        "database_error.html",` - Reuses error template but with positive flag if possible.
+- 714: `        db_host=DB_CONFIG["host"],` - Host detail.
+- 715: `        db_port=DB_CONFIG["port"],` - Port detail.
+- 716: `        db_name=DB_CONFIG["database"],` - DB Name detail.
+- 717: `        db_available=database_is_available(),` - Shows a green or red status based on results.
+- 718: `    )` - Closes render call.
+- 719: `(blank)`
+- 720: `(blank)`
+- 721: `@app.route("/login", methods=["GET", "POST"])` - Defines the login page for both viewing (GET) and submitting (POST).
+- 722: `def login():` - Logic for processing voter login attempts.
+- 723: `    # Student login using SID + password hash verification.` - Comment explaining student credentials.
+- 724: `    error = None` - Initializes empty error message.
+- 725: `    if request.method == "POST":` - Checks if the user just clicked 'Submit' on the login form.
+- 726: `        sid = request.form.get("sid", "").strip()` - Retrieves student ID from form and cleans it.
+- 727: `        password = request.form.get("password", "")` - Retrieves password from form.
+- 728: `        connection = get_db()` - Connects to the database to check credentials.
+- 729: `        voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (sid,)).fetchone()` - Looks for a voter row with the matching ID.
+- 730: `        connection.close()` - Closes the initial check connection.
+- 731: `(blank)`
+- 732: `        if voter and check_password_hash(voter["password_hash"], password):` - Validates that the record exists and passwords match securely.
+- 733: `            session.clear()` - Wipes any old session data for security.
+- 734: `            session["voter_sid"] = voter["sid"]` - Remembers who is logged in for future pages.
+- 735: `            session["voter_name"] = voter["name"]` - Remembers the student's name for greeting them on home.
+- 736: `            return redirect(url_for("home"))` - Sends successful voter to the main application landing page.
+- 737: `(blank)`
+- 738: `        error = "Invalid ID or password."` - Prepares error message if login fails for any reason.
+- 739: `(blank)`
+- 740: `    return render_template("login.html", error=error)` - Displays the login form, along with any error if it occurred.
+- 741: `(blank)`
+- 742: `(blank)`
+- 743: `@app.route("/logout")` - Defines a URL to terminate the current user session.
+- 744: `def logout():` - Logic for signing out.
+- 745: `    # Clear both student and admin sessions.` - Comment explaining total sign-out.
+- 746: `    session.clear()` - Deletes all session data from the server's tracking.
+- 747: `    return redirect(url_for("login"))` - Returns user to the starting page.
+- 748: `(blank)`
+- 749: `(blank)`
+- 750: `@app.route("/home")` - Defines the main menu page for students.
+- 751: `@login_required` - Ensures only logged-in students can reach this menu.
+- 752: `def home():` - Logic for the home greeting page.
+- 753: `    # Home page shows intro text and election status.` - Comment describing content.
+- 754: `    connection = get_db()` - Connects to DB.
+- 755: `    voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()` - Reloads fresh voter data (e.g., has_voted status).
+- 756: `    connection.close()` - Closes connection.
+- 757: `    return render_template("home.html", voter=voter, election_open=election_is_open())` - Passes voter state and election status to the home template.
+- 758: `(blank)`
+- 759: `(blank)`
+- 760: `@app.route("/candidates")` - Defines a helper page used by the dropdown selection menu.
+- 761: `@login_required` - Proteced from public viewing.
+- 762: `def candidates():` - Fetches candidate list for simple rendering.
+- 763: `    # Candidate list used by the jQuery dropdown selector.` - Comment on jQuery dependency.
+- 764: `    connection = get_db()` - Connects to DB.
+- 765: `    candidates = connection.execute("SELECT cid, c_name FROM candidates ORDER BY c_name ASC").fetchall()` - Gets names and IDs for all candidates.
+- 766: `    connection.close()` - Closes connection.
+- 767: `    return render_template("candidates.html", candidates=candidates)` - Returns a fragment or page containing just the candidate options.
+- 768: `(blank)`
+- 769: `(blank)`
+- 770: `@app.route("/images/<path:filename>")` - Defines a manual route to handle image serving if the static system is bypassed.
+- 771: `@login_required` - Restricts image access to logged-in users only.
+- 772: `def candidate_image(filename: str):` - Serves custom file contents from the images folder.
+- 773: `    """Serve candidate assets from the local images folder."""` - Docstring for image serving.
+- 774: `    return send_from_directory(IMAGES_DIR, filename)` - Sends actual file data from the images directory to the browser.
+- 775: `(blank)`
+- 776: `(blank)`
+- 777: `@app.route("/api/candidate/<cid>")` - Defines a JSON API used by jQuery to update candidate cards without reloading.
+- 778: `@login_required` - Secures data from unauthorized access.
+- 779: `def candidate_api(cid: str):` - Logic to assemble a complete candidate detail package.
+- 780: `    # JSON endpoint for candidate details, loaded dynamically by jQuery.` - Comment describing usage.
+- 781: `    connection = get_db()` - Establishes DB session.
+- 782: `    candidate = connection.execute("SELECT * FROM candidates WHERE cid = %s", (cid,)).fetchone()` - Loads core candidate record.
+- 783: `    if candidate is None:` - Checks if ID was invalid.
+- 784: `        connection.close()` - Closes connection.
+- 785: `        return jsonify({"error": "Candidate not found"}), 404` - Returns error status 404 to the frontend.
+- 786: `(blank)`
+- 787: `    committee = connection.execute(` - Loads the campaign team list.
+- 788: `        "SELECT student_name, role FROM committee_members WHERE cid = %s ORDER BY member_id ASC",`
+- 789: `        (cid,),`
+- 790: `    ).fetchall()`
+- 791: `    academics = connection.execute(` - Loads the subject grades list.
+- 792: `        "SELECT subject, score FROM chair_academics WHERE cid = %s ORDER BY acad_id ASC",`
+- 793: `        (cid,),`
+- 794: `    ).fetchall()`
+- 795: `    achievements = connection.execute(` - Loads the awards checklist.
+- 796: `        "SELECT achievement FROM chair_achievement WHERE cid = %s ORDER BY achieve_id ASC",`
+- 797: `        (cid,),`
+- 798: `    ).fetchall()`
+- 799: `    slot_row = connection.execute(` - Checks if this candidate has an override image mapping.
+- 800: `        "SELECT slot_number FROM candidate_image_slots WHERE cid = %s",`
+- 801: `        (cid,),`
+- 802: `    ).fetchone()`
+- 803: `    connection.close()` - Closes database connection after all batches are fetched.
+- 804: `    configured_slot = int(slot_row["slot_number"]) if slot_row else None` - Extracts the slot integer if the row was found.
+- 805: `    profile_image_url = get_profile_image_url(cid, configured_slot)` - Uses filesystem helper to find profile picture URL.
+- 806: `    plan_images = get_plan_image_urls(cid, configured_slot)` - Uses helper to find every plan image URL.
+- 807: `(blank)`
+- 808: `    return jsonify(` - Returns everything as a structured JSON object for JavaScript to process.
+- 809: `        {`
+- 810: `            "cid": candidate["cid"],`
+- 811: `            "c_name": candidate["c_name"],`
+- 812: `            "c_chair": candidate["c_chair"],`
+- 813: `            "slogan": candidate["slogan"],`
+- 814: `            "logo_url": candidate["logo_url"],`
+- 815: `            "plan_url": candidate["plan_url"],`
+- 816: `            "profile_image_url": profile_image_url,`
+- 817: `            "plan_images": plan_images,`
+- 818: `            "committee": [dict(row) for row in committee],` - Converts database rows into plain Python dictionaries.
+- 819: `            "academics": [dict(row) for row in academics],` - Converts database rows into plain Python dictionaries.
+- 820: `            "achievements": [dict(row) for row in achievements],` - Converts database rows into plain Python dictionaries.
+- 821: `        }`
+- 822: `    )` - Closes JSON response.
+- 823: `(blank)`
+- 824: `(blank)`
+- 825: `@app.route("/api/candidate-essay/<cid>")` - Defines a URL to trigger the AI essay writing process.
+- 826: `@login_required` - Ensures students only can trigger these API calls.
+- 827: `def candidate_essay_api(cid: str):` - Logic to generate and return an essay.
+- 828: `    # Generate a 3-paragraph essay from the candidate profile using the external AI model.` - Purpose.
+- 829: `    try:` - Error handling block for model/network failures.
+- 830: `        profile = fetch_candidate_profile(cid)` - Gathers candidates facts from database.
+- 831: `        essay = generate_candidate_essay(profile)` - Calls the AI service with those facts.
+- 832: `        return jsonify({"cid": cid, "essay": essay})` - Returns raw text response wraped in JSON.
+- 833: `    except ValueError as exc:` - High-level error catch (e.g. 'not configured').
+- 834: `        return jsonify({"error": str(exc)}), 404` - Returns error 404 if candidate or setup missing.
+- 835: `    except (MySQLError, Exception):` - Catch-all for database or unforeseen logical errors.
+- 836: `        return jsonify({"error": "The candidate essay could not be generated right now."}), 502` - Returns 502 (Bad Gateway).
+- 837: `(blank)`
+- 838: `(blank)`
+- 839: `@app.route("/vote", methods=["GET", "POST"])` - Defines the core voting interface and submission handler.
+- 840: `@login_required` - Ensures anonymity but verified membership by requiring a session.
+- 841: `def vote():` - Logic for submitting a ranked or blank ballot.
+- 842: `    # Voting route enforces one vote per student.` - Security comment.
+- 843: `    connection = get_db()` - Connects for reading and writing data.
+- 844: `    voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()` - Loads up-to-date 'has_voted' status.
+- 845: `    candidates = connection.execute("SELECT cid, c_name FROM candidates ORDER BY c_name ASC").fetchall()` - Loads valid choice list.
+- 846: `    election_open = election_is_open()` - Checks if voting period is currently active.
+- 847: `    error = None` - Message placeholder.
+- 848: `    success = None` - Message placeholder.
+- 849: `(blank)`
+- 850: `    if request.method == "POST":` - Runs when the 'Submit Ballot' button is clicked.
+- 851: `        cast_blank_vote = request.form.get("cast_blank_vote") == "1"` - Checks if the 'Cast Blank' checkbox was ticked.
+- 852: `        ranked_choices = parse_ranked_choices(request.form.get("ranked_choices", ""))` - Gets the comma-separated list of IDs from the UI.
+- 853: `        valid_candidate_ids = {row["cid"] for row in candidates}` - Creates a set of all real IDs from the database.
+- 854: `(blank)`
+- 855: `        if not election_open:` - Enforces server-side closing of the polls.
+- 856: `            error = "Voting is currently closed."` - Rejects vote.
+- 857: `        elif voter["has_voted"]:` - Enforces one-vote-per-person policy.
+- 858: `            error = "You have already voted."` - Rejects vote.
+- 859: `        elif cast_blank_vote and ranked_choices:` - Checks for logically impossible inputs (blank AND ranked).
+- 860: `            error = "Choose either a blank vote or ranked candidates, not both."` - Rejects vote.
+- 861: `        elif cast_blank_vote:` - Path for submitting a formal empty ballot.
+- 862: `            try:` - Protection for DB errors.
+- 863: `                # Transaction keeps ballot insert and voter status update in sync.` - Comment explains database atomicity.
+- 864: `                connection.execute("START TRANSACTION")` - Begins a logical unit of work; changes won't stick until COMMIT.
+- 865: `                connection.execute(` - Records the blank ballot into the system.
+- 866: `                    "INSERT INTO ballots (voted_cid, timestamp, is_blank) VALUES (%s, %s, %s)",`
+- 867: `                    (None, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), 1),` - Sets timestamp and marks blank flag.
+- 868: `                )`
+- 869: `                connection.execute("UPDATE voters SET has_voted = 1 WHERE sid = %s", (session["voter_sid"],))` - Marks student as 'done'.
+- 870: `                connection.commit()` - Finalizes both changes successfully.
+- 871: `                success = "Your blank vote has been submitted successfully."` - Confirmation message.
+- 872: `                voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()` - Refreshes local variable.
+- 873: `            except MySQLError:` - Handles failures during the submission.
+- 874: `                connection.rollback()` - Cancels any partial changes (like marking student as done without recording the vote).
+- 875: `                error = "Unable to submit your vote right now."` - Error message.
+- 876: `        else:` - Path for a ranked preference ballot.
+- 877: `            if not ranked_choices:` - Checks if user sent an empty form without checking the blank vote box.
+- 878: `                error = "Please submit at least one ranked candidate or cast a blank vote."`
+- 879: `            elif any(cid not in valid_candidate_ids for cid in ranked_choices):` - Security check for fake IDs.
+- 880: `                error = "Please submit valid ranked candidates."`
+- 881: `            else:` - Valid list of candidates provided.
+- 882: `                try:` - Starts final submission transaction.
+- 883: `                    # Transaction keeps ballot insert and voter status update in sync.`
+- 884: `                    connection.execute("START TRANSACTION")`
+- 885: `                    insert_cursor = connection.execute(` - Records the main ballot container.
+- 886: `                        "INSERT INTO ballots (voted_cid, timestamp, is_blank) VALUES (%s, %s, %s)",`
+- 887: `                        (None, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), 0),` - Sets timestamp and non-blank flag.
+- 888: `                    )`
+- 889: `                    vote_id = insert_cursor.lastrowid` - Retrieves the new unique ID of the ballot we just created.
+- 890: `(blank)`
+- 891: `                    for rank_value, cid in enumerate(ranked_choices, start=1):` - Loops through choices in the order voter ranked them.
+- 892: `                        connection.execute(` - Records each specific choice into the rankings table.
+- 893: `                            "INSERT INTO vote_rankings (vote_id, candidate_id, \`rank\`) VALUES (%s, %s, %s)",`
+- 894: `                            (vote_id, cid, rank_value),` - Links choice to the ballot and assigns rank.
+- 895: `                        )`
+- 896: `(blank)`
+- 897: `                    connection.execute("UPDATE voters SET has_voted = 1 WHERE sid = %s", (session["voter_sid"],))` - Marks student as done.
+- 898: `                    connection.commit()` - Confirms all rankings and voter status update.
+- 899: `                    success = "Your ranked ballot has been submitted successfully."`
+- 900: `                    voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()` - Reloads state.
+- 901: `                except MySQLError:`
+- 902: `                    connection.rollback()` - Undo everything if anything fails mid-loop.
+- 903: `                    error = "Unable to submit your vote right now."`
+- 904: `(blank)`
+- 905: `    can_vote = election_open and not bool(voter["has_voted"])` - Logic to hide/show the vote button in the UI.
+- 906: `    connection.close()` - Closes DB session.
+- 907: `    return render_template(` - Displays the vote page with updated messages and buttons.
+- 908: `        "vote.html",`
+- 909: `        voter=voter,`
+- 910: `        candidates=candidates,`
+- 911: `        election_open=election_open,`
+- 912: `        can_vote=can_vote,`
+- 913: `        error=error,`
+- 914: `        success=success,`
+- 915: `    )`
+- 916: `(blank)`
+- 917: `(blank)`
+- 918: `@app.route("/admin", methods=["GET", "POST"])` - Defines the login portal for supervisors.
+- 919: `def admin_login():` - Logic for processing admin credentials.
+- 920: `    # Admin login is separate from student login.` - Security note.
+- 921: `    error = None`
+- 922: `    if request.method == "POST":` - Checks if admin form was submitted.
+- 923: `        username = request.form.get("username", "").strip()` - Retrieves admin username.
+- 924: `        password = request.form.get("password", "")` - Retrieves admin password.
+- 925: `        connection = get_db()` - Connects for checking.
+- 926: `        admin = connection.execute("SELECT * FROM admins WHERE username = %s", (username,)).fetchone()` - Checks for admin existence.
+- 927: `        connection.close()` - Closes session.
+- 928: `(blank)`
+- 929: `        if admin and check_password_hash(admin["password_hash"], password):` - Validates credentials.
+- 930: `            session.clear()` - Security reset.
+- 931: `            session["admin_logged_in"] = True` - Flags browser as an 'admin' session.
+- 932: `            session["admin_username"] = admin["username"]` - Remembers who is managing.
+- 933: `            return redirect(url_for("admin_results"))` - Enters the dashboard.
+- 934: `(blank)`
+- 935: `        error = "Invalid admin credentials."` - Error if rejected.
+- 936: `(blank)`
+- 937: `    return render_template("admin_login.html", error=error)` - Shows portal.
+- 938: `(blank)`
+- 939: `(blank)`
+- 940: `@app.route("/admin/results")` - Defines the high-level summary dashboard for administrators.
+- 941: `@admin_required` - Ensures random students cannot see the results yet.
+- 942: `def admin_results():` - Logic to gather and format IRV results for viewing.
+- 943: `    # Compute round-by-round IRV results for the admin dashboard.` - Calculation purpose.
+- 944: `    connection = get_db()` - Connects to system.
+- 945: `    total_voters = connection.execute("SELECT COUNT(*) AS count FROM voters").fetchone()["count"]` - Counts entire student body.
+- 946: `    voted_count = connection.execute("SELECT COUNT(*) AS count FROM voters WHERE has_voted = 1").fetchone()["count"]` - Counts participating students.
+- 947: `    irv_summary = build_irv_summary(connection)` - Runs the complex elimination logic to get the winner details.
+- 948: `    connection.close()` - Closes session.
+- 949: `(blank)`
+- 950: `    final_round = irv_summary["rounds"][-1] if irv_summary["rounds"] else {"totals": []}` - Gets the final standing for the leaderboard.
+- 951: `    results = sorted(` - Prepares a winner-list sorted by total final votes.
+- 952: `        [{"cid": row["cid"], "c_name": row["name"], "votes": row["votes"]} for row in final_round["totals"]],`
+- 953: `        key=lambda row: (-int(row["votes"]), row["c_name"]),` - Sorts descending by votes.
+- 954: `    )`
+- 955: `    max_votes = max((int(row["votes"]) for row in results), default=0)` - Finds the highest number of votes to scale bar charts.
+- 956: `    total_votes = sum(int(row["votes"]) for row in results)` - Counts all valid votes for final round.
+- 957: `    turnout = round((voted_count / total_voters) * 100, 1) if total_voters else 0.0` - Calculates voter participation percent.
+- 958: `(blank)`
+- 959: `    return render_template(` - Displays the rich admin report.
+- 960: `        "admin_results.html",`
+- 961: `        results=results,`
+- 962: `        max_votes=max_votes,`
+- 963: `        total_votes=total_votes,`
+- 964: `        turnout=turnout,`
+- 965: `        irv=irv_summary,` - Passes full round-by-round history.
+- 966: `        voting_open=election_is_open(),`
+- 967: `        admin_username=session.get("admin_username", "admin"),`
+- 968: `    )`
+- 969: `(blank)`
+- 970: `(blank)`
+- 971: `@app.route("/admin/export-results")` - Defines a hidden route to generate a CSV download of the audit trail.
+- 972: `@admin_required` - Protected route.
+- 973: `def export_results():` - Logic to build and serve a CSV file from IRV data.
+- 974: `    # Download the current IRV results as a CSV file for evidence and reporting.` - Audit purpose.
+- 975: `    connection = get_db()` - DB connect.
+- 976: `    total_voters = connection.execute("SELECT COUNT(*) AS count FROM voters").fetchone()["count"]` - Voter total.
+- 977: `    voted_count = connection.execute("SELECT COUNT(*) AS count FROM voters WHERE has_voted = 1").fetchone()["count"]` - Turnout total.
+- 978: `    irv_summary = build_irv_summary(connection)` - IRV recalc.
+- 979: `    connection.close()`
+- 980: `(blank)`
+- 981: `    final_round = irv_summary["rounds"][-1] if irv_summary["rounds"] else {"totals": []}` - Final standing row.
+- 982: `    results = sorted(` - Sort for CSV display.
+- 983: `        [{"cid": row["cid"], "c_name": row["name"], "votes": row["votes"]} for row in final_round["totals"]],`
+- 984: `        key=lambda row: (-int(row["votes"]), row["c_name"]),`
+- 985: `    )`
+- 986: `    total_votes = sum(int(row["votes"]) for row in results)` - Valid vote count.
+- 987: `    turnout = round((voted_count / total_voters) * 100, 1) if total_voters else 0.0` - Percent calc.
+- 988: `(blank)`
+- 989: `    buffer = StringIO()` - Creates the temporary memory space for CSV text.
+- 990: `    writer = csv.writer(buffer)` - Directs spreadsheet output to that memory space.
+- 991: `    writer.writerow(["generated_at", datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")])` - Adds metadata timestamp.
+- 992: `    writer.writerow(["voting_open", "yes" if election_is_open() else "no"])` - Adds status record.
+- 993: `    writer.writerow(["total_voters", total_voters])` - Adds enrollment numbers.
+- 994: `    writer.writerow(["voted_count", voted_count])` - Adds submission numbers.
+- 995: `    writer.writerow(["turnout_percent", turnout])` - Adds turnout percent.
+- 996: `    writer.writerow(["total_rounds", irv_summary["total_rounds"]])` - Adds IRV rounds stats.
+- 997: `    writer.writerow(["winner", irv_summary["winner_name"] or "No winner"])` - Adds winner name.
+- 998: `    writer.writerow(["winner_votes", irv_summary["winner_votes"]])` - Adds winner vote count.
+- 999: `    writer.writerow(["winner_percentage", irv_summary["winner_percentage"]])` - Adds victory percent.
+- 1000: `    writer.writerow(["blank_ballots", irv_summary["blank_ballots"]])` - Adds count of empty votes.
+- 1001: `    writer.writerow(["ranked_ballots", irv_summary["ranked_ballots"]])`
+- 1002: `    writer.writerow(["total_votes", total_votes])`
+- 1003: `    writer.writerow([])` - Adds blank separator row.
+- 1004: `    writer.writerow(["cid", "candidate", "votes", "percentage_final_round"])` - Headers for leaderboard section.
+- 1005: `(blank)`
+- 1006: `    for row in results:` - Loops through final standings to save them in the file.
+- 1007: `        votes = int(row["votes"])`
+- 1008: `        percentage = round((votes / total_votes) * 100, 1) if total_votes else 0.0` - Calc per-candidate final percentage.
+- 1009: `        writer.writerow([row["cid"], row["c_name"], votes, percentage])`
+- 1010: `(blank)`
+- 1011: `    writer.writerow([])` - Separator row.
+- 1012: `    writer.writerow(["round", "candidate", "votes", "eliminated", "transferred_votes", "exhausted_ballots", "majority_threshold"])` - Headers for historical section.
+- 1013: `    for round_data in irv_summary["rounds"]:` - Loops through round-by-round history for the spreadsheet.
+- 1014: `        eliminated = round_data["eliminated_name"] or ""`
+- 1015: `        for total in round_data["totals"]:` - Lists every candidate's status per round.
+- 1016: `            writer.writerow(`
+- 1017: `                [`
+- 1018: `                    round_data["round"],`
+- 1019: `                    total["name"],`
+- 1020: `                    total["votes"],`
+- 1021: `                    eliminated,`
+- 1022: `                    round_data["transferred_votes"],`
+- 1023: `                    round_data["exhausted_ballots"],`
+- 1024: `                    round_data["majority_threshold"],`
+- 1025: `                ]`
+- 1026: `            )`
+- 1027: `(blank)`
+- 1028: `    csv_content = buffer.getvalue()` - Extracts the finished text from the memory buffer.
+- 1029: `    buffer.close()` - Frees up the memory slot.
+- 1030: `(blank)`
+- 1031: `    response = Response(csv_content, mimetype="text/csv")` - Wraps the text as a formal web response for download.
+- 1032: `    response.headers["Content-Disposition"] = 'attachment; filename="election_results.csv"'` - Commands browser to save as a specific file name.
+- 1033: `    return response` - Starts the file download for the admin.
+- 1034: `(blank)`
+- 1035: `(blank)`
+- 1036: `@app.route("/admin/toggle-voting", methods=["POST"])` - Portal to open or close the entire election with one click.
+- 1037: `@admin_required` - Admin-only switch.
+- 1038: `def toggle_voting():` - Logic to flip the voting_open bit.
+- 1039: `    # Simple open/close switch for voting.` - Goal.
+- 1040: `    connection = get_db()` - DB session.
+- 1041: `    current = connection.execute("SELECT voting_open FROM election_settings WHERE id = 1").fetchone()["voting_open"]` - Gets current state.
+- 1042: `    connection.execute("UPDATE election_settings SET voting_open = %s WHERE id = 1", (0 if current else 1,))` - Flips 1->0 or 0->1.
+- 1043: `    connection.commit()` - Saves.
+- 1044: `connection.close()`
+- 1045: `    return redirect(url_for("admin_results"))` - Returns to dashboard showing new status.
+- 1046: `(blank)`
+- 1047: `(blank)`
+- 1048: `@app.route("/api/results")` - JSON API for the admin live-chart widgets.
+- 1049: `@admin_required` - Protected status.
+- 1050: `def api_results():` - Logic to provide latest standings.
+- 1051: `    # JSON results endpoint returns latest-round IRV totals.` - Chart data purpose.
+- 1052: `    connection = get_db()`
+- 1053: `    irv_summary = build_irv_summary(connection)` - Refresh stats.
+- 1054: `    connection.close()`
+- 1055: `    final_round = irv_summary["rounds"][-1] if irv_summary["rounds"] else {"totals": []}` - Get standing.
+- 1056: `    rows = [{"cid": row["cid"], "c_name": row["name"], "votes": row["votes"]} for row in final_round["totals"]]` - Simple results array.
+- 1057: `    return jsonify(rows)` - Return JSON to browser frontend.
+- 1058: `(blank)`
+- 1059: `(blank)`
+- 1060: `@app.route("/admin/query-assistant", methods=["POST"])` - Frontend endpoint for the AI-powered Natural Language to SQL feature.
+- 1061: `@admin_required` - Admin-only security.
+- 1062: `def admin_query_assistant():` - Logic for processing admin questions.
+- 1063: `    # Translate a natural-language question into a read-only SQL query and run it.` - AI purpose.
+- 1064: `    payload = request.get_json(silent=True) or request.form` - Handles either JSON or classic form data from the UI.
+- 1065: `    prompt = payload.get("prompt", "").strip()` - Retrieves the question text.
+- 1066: `(blank)`
+- 1067: `    try:` - Error block for various SQL and AI failures.
+- 1068: `        sql = generate_sql_with_ai(prompt)` - First call: ask AI to write the code.
+- 1069: `        if sql.strip().lower() == "unrelated":` - If AI tells us the user's question isn't about elections.
+- 1070: `            return jsonify({"error": "unrelated"}), 400` - Rejects the request.
+- 1071: `        if not is_read_only_sql(sql):` - Second call: security-check the AI's code for 'DELETE' or 'DROP'.
+- 1072: `            return jsonify({"error": "Only a single read-only SELECT query is allowed."}), 400` - Rejects dangerous code.
+- 1073: `(blank)`
+- 1074: `        print(f"[AI SQL] {sql}")` - Logs the code to log for audit.
+- 1075: `(blank)`
+- 1076: `        columns, rows = execute_read_only_sql(sql)` - Third call: actually run the AI's code on the real DB.
+- 1077: `        return jsonify(` - Returns matching rows to display in dynamic table on admin page.
+- 1078: `            {`
+- 1079: `                "columns": columns,`
+- 1080: `                "rows": rows,`
+- 1081: `                "row_count": len(rows),`
+- 1082: `                "source": "ai",`
+- 1083: `            }`
+- 1084: `        )`
+- 1085: `    except ValueError as exc:` - Handles logical/setup errors like 'API key missing'.
+- 1086: `        return jsonify({"error": str(exc)}), 400`
+- 1087: `    except MySQLError:` - Handles cases where AI wrote valid-looking SQL that syntax-errored or missed a column.
+- 1088: `        return jsonify({"error": "The generated SQL could not be executed."}), 400`
+- 1089: `    except Exception:` - Fallback for networking or unknown failures.
+- 1090: `        return jsonify({"error": "Unable to generate SQL from the AI model right now."}), 502`
+- 1091: `(blank)`
+- 1092: `(blank)`
+- 1093: `if __name__ == "__main__":` - Standard Python check to ensure this runs when app.py is executed directly.
+- 1094: `    try:` - Try to auto-initialize DB on startup.
+- 1095: `        init_db()` - Runs the table creation logic.
+- 1096: `    except MySQLError as exc:` - If MariaDB is not booted yet during server startup.
+- 1097: `        print(f"MariaDB is not available yet: {exc}")` - Logs retry warning.
+- 1098: `    app.run(debug=True, host="127.0.0.1", port=int(os.environ.get("PORT", "5000")))` - Starts the web server on local port 5000 with auto-reload enabled.

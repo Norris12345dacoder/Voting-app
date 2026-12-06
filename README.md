@@ -1,185 +1,190 @@
 # Student Election Web App
 
-This is a simple Flask web app for a school student association election.
+This project is a Flask + MariaDB school election system with Ranked-Choice Voting (RCV / IRV), admin analytics, and AI-assisted admin tools.
 
 ## Features
 
-- Student login with ID and password
-- Home page with a short introduction
-- Candidate information page with committee members, academic records, and achievements
-- Voting page with a candidate drop-down list
-- Admin login and live vote results
-- Admin SQL assistant for natural-language database queries
+- Student login with SID and password
+- Candidate profile API (committee, academics, achievements, images)
+- Candidate essay generation from OpenRouter
+- Ranked ballot submission (multiple ordered choices)
+- Optional blank vote submission
 - One-vote-per-student enforcement
+- Admin login with protected dashboard
+- Live IRV round computation and current standings
+- CSV export of election results and IRV round data
+- Admin SQL assistant (AI-generated read-only SQL)
+- Friendly database-offline status handling
 
 ## Tech Stack
 
 - Python 3.11
 - Flask
 - MariaDB
-- phpMyAdmin for database viewing
-- HTML, CSS, and jQuery
+- OpenAI Python SDK (for AI SQL via OpenAI-compatible endpoint)
+- OpenRouter API (candidate essay generation)
+- HTML, CSS, jQuery
+- Docker Compose (MariaDB + phpMyAdmin)
 
 ## Project Files
 
-- `app.py` - Flask application and backend logic
-- `seed_data.sql` - optional demo data for manual import into MariaDB
-- `templates/` - HTML pages rendered by Flask
-- `static/style.css` - site styling
-- `docker-compose.yml` - starts MariaDB and phpMyAdmin
-- `.env.example` - environment variables for Flask and MariaDB
-- `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `AI_SQL_MODEL` - external AI SQL assistant settings
-- `OPENROUTER_API_KEY`, `OPENROUTER_API_BASE`, `OPENROUTER_ESSAY_MODEL` - OpenRouter settings for candidate essay generation
-- `diagram.md` - original database structure reference
+- `app.py`: Main Flask application logic
+- `seed_data.sql`: Optional demo rows for local testing
+- `templates/`: Jinja HTML templates
+- `static/style.css`: App styling
+- `docker-compose.yml`: MariaDB and phpMyAdmin services
+- `.env.example`: Environment variable template
+- `diagram.md`: Original schema reference
+- `APP_PY_LINE_BY_LINE.md`: Beginner-focused line-by-line explanation of app.py
 
 ## How It Works
 
-### Student login
+### 1) Authentication
 
-Students log in with their SID and password. The app checks the `voters` table in MariaDB and stores the session server-side.
+- Students use `/login`.
+- Admins use `/admin`.
+- Sessions are stored server-side and used by route guards.
 
-### Candidate information
+### 2) Candidate Data
 
-The candidate page loads data from the database and shows:
+- `/candidates` shows candidate list.
+- `/api/candidate/<cid>` returns full candidate details.
+- `/images/<filename>` serves candidate assets.
+- `/api/candidate-essay/<cid>` generates a 3-paragraph candidate essay through OpenRouter.
 
-- candidate name
-- chairmanship position
-- slogan
-- committee members
-- academic results
-- achievements
-- a three-paragraph candidate essay generated through OpenRouter with a non-OpenAI/Anthropic/Google model
+### 3) Voting (Ranked Choice)
 
-### Voting
+- Students submit ordered candidate preferences.
+- Students may cast a blank vote.
+- The app verifies election-open state and one-vote-only rule.
+- Ballot insert and voter status update happen in one DB transaction.
 
-Students can select one candidate and submit a vote. The backend:
+### 4) Admin Results
 
-1. checks that voting is open
-2. checks that the student has not voted yet
-3. inserts a ballot
-4. marks the student as having voted
-5. commits both actions in one transaction
+- Admin dashboard computes IRV rounds from stored rankings.
+- Current standings come from the latest IRV round.
+- `/api/results` returns final-round totals as JSON.
+- `/admin/export-results` exports election and per-round IRV data as CSV.
 
-### Admin results
+### 5) Admin SQL Assistant
 
-Admins log in separately and can see live vote totals. Results remain visible during and after voting.
+- Admin asks a natural-language question.
+- The AI produces one SQL query.
+- The app accepts only a single read-only `SELECT` / `WITH` statement.
+- Query executes against MariaDB and returns tabular JSON.
 
-The admin dashboard also includes an SQL assistant section. You can type a natural-language question, let the assistant generate a read-only SQL query, and run it against the database.
+## Environment Variables
 
-The SQL assistant uses an external AI model through the OpenAI Python SDK. Set `OPENAI_API_KEY` and `AI_SQL_MODEL` to enable it. If you are using a compatible hosted endpoint, set `OPENAI_BASE_URL` as well.
+Database:
 
-The candidate essay on the candidate information page uses OpenRouter with `mistralai/mistral-large` by default. Set `OPENROUTER_API_KEY` to enable it, and optionally override `OPENROUTER_API_BASE` or `OPENROUTER_ESSAY_MODEL`.
+- `DB_HOST`
+- `DB_PORT`
+- `DB_NAME`
+- `DB_USER`
+- `DB_PASSWORD`
 
-### Database tools
+Flask:
 
-MariaDB is the main database server, and phpMyAdmin is used to inspect tables, rows, and live changes.
+- `SECRET_KEY`
+- `PORT`
 
-## Demo Accounts
+AI SQL:
 
-The app does not store demo rows inside the Python code. If you want the sample voters, candidates, and admin account, import `seed_data.sql` into MariaDB after the tables are created.
+- `OPENAI_API_KEY` (or `OPENROUTER_API_KEY`)
+- `OPENAI_BASE_URL` (optional)
+- `AI_SQL_MODEL`
 
-### Student accounts
+Candidate essay:
 
-Password for all demo students: `student123`
-
-- `S1001` - Amina Yusuf
-- `S1002` - Brian Otieno
-- `S1003` - Cynthia Wanjiku
-
-### Admin account
-
-- Username: `admin`
-- Password: `admin123`
+- `OPENROUTER_API_KEY`
+- `OPENROUTER_API_BASE` (optional)
+- `OPENROUTER_ESSAY_MODEL` (default: `mistralai/mistral-large`)
 
 ## Setup
 
-1. Start MariaDB and phpMyAdmin:
+1. Start infra:
 
 ```bash
 docker compose up -d
 ```
 
-2. Install dependencies:
+2. Create a Python 3.11 virtual environment:
 
 ```bash
-pip install -r requirements.txt
+python3.11 -m venv .venv
 ```
 
-3. Create a local `.env` file from `.env.example` if you want to override defaults.
+3. Install dependencies:
 
-Do not put real API keys in tracked source files. Put `OPENROUTER_API_KEY` and any other secrets only in your local `.env` file or in deployment platform secrets.
+```bash
+.venv/bin/python -m pip install -r requirements.txt
+```
 
-4. Optionally import the demo data:
+4. Create `.env` from `.env.example` and set secrets locally.
+
+5. Optionally import demo data:
 
 ```bash
 mysql -h 127.0.0.1 -P 3306 -u voting_user -p voting_app < seed_data.sql
 ```
 
-5. Run the app:
+6. Run app:
 
 ```bash
-python app.py
+.venv/bin/python app.py
 ```
 
-If port 5000 is occupied on macOS (for example by Control Center / AirPlay Receiver), run the app on 5001 and forward local port 5000 to 5001:
+If port 5000 is occupied on macOS, run on 5001:
 
 ```bash
-PORT=5001 /Users/norris/Downloads/voting_app/.venv/bin/python app.py
+PORT=5001 .venv/bin/python app.py
 ```
 
-In another terminal, enable local forwarding:
+7. Open in browser:
 
-```bash
-./scripts/enable_local_5000.sh
-```
+- App: `http://127.0.0.1:5000` (or `http://127.0.0.1:5001`)
+- DB status page: `http://127.0.0.1:5000/database-status`
+- phpMyAdmin: `http://127.0.0.1:8080`
 
-To remove forwarding later:
-
-```bash
-./scripts/disable_local_5000.sh
-```
-
-6. Open the app in your browser:
-
-```text
-http://127.0.0.1:5000
-```
-
-If the database is not ready yet, open this status page first:
-
-```text
-http://127.0.0.1:5000/database-status
-```
-
-7. Open phpMyAdmin in your browser:
-
-```text
-http://127.0.0.1:8080
-```
-
-Use these login details in phpMyAdmin:
+phpMyAdmin login:
 
 - Server: `mariadb`
 - Username: `voting_user`
 - Password: `voting_pass`
 
+## Tests
+
+The workspace is configured to discover `unittest` tests in VS Code:
+
+1. Select the project's `.venv` with **Python: Select Interpreter**.
+2. Open **Testing** in the Activity Bar and select **Refresh Tests**.
+3. Use **Run All Tests** or run an individual test from the Test Explorer.
+
+If tests are not discovered, select **Python: Configure Tests** from the Command
+Palette, choose **unittest**, the project root, and the `test_*.py` pattern.
+Check the Python output panel for discovery errors.
+
+## Demo Accounts
+
+Import `seed_data.sql` first.
+
+Student password: `student123`
+
+- `S1001` - Amina Yusuf
+- `S1002` - Brian Otieno
+- `S1003` - Cynthia Wanjiku
+
+Admin:
+
+- Username: `admin`
+- Password: `admin123`
+
 ## Notes
 
-- The app creates the MariaDB tables automatically the first time it runs.
-- Demo rows live in `seed_data.sql`, not in `app.py`.
-- If MariaDB is down, the Flask app still opens and shows a database status page instead of refusing the connection.
-- The election is single-position.
-- The SQL assistant only allows read-only queries.
-- The SQL assistant is external-model based and does not use local rule-based SQL generation.
-- Keep `.env` out of version control so reviewers cannot see your API keys.
-- Candidate information is pulled from the schema structure in `diagram.md`.
-- You can edit the intro text and sample data later without changing the app flow.
-
-## Suggested Next Improvements
-
-- Replace demo accounts with real school data
-- Add an explicit admin control for opening and closing voting
-- Add CSV export for final results
-- Add stronger password rules for production use
-
+- Tables are auto-created by `init_db()` when app starts.
+- If MariaDB is down, app serves a friendly status page instead of crashing every route.
+- Ballots support ranked choices and blank votes.
+- SQL assistant is intentionally restricted to read-only queries.
+- Never commit `.env` with real API keys.
+        
 

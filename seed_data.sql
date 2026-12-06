@@ -2,14 +2,21 @@
 -- Run this after creating the MariaDB tables.
 
 INSERT INTO voters (sid, password_hash, name, class, class_no, has_voted) VALUES
-('S1001', 'pbkdf2:sha256:600000$GnoYUsBGqKV8VKbd$ad40c5b673b60e099078138d95bf20e1b8a21d83aba18a53f785ac220650ea4d', 'Amina Yusuf', '4A', '12', 0),
-('S1002', 'pbkdf2:sha256:600000$GnoYUsBGqKV8VKbd$ad40c5b673b60e099078138d95bf20e1b8a21d83aba18a53f785ac220650ea4d', 'Brian Otieno', '6C', '08', 0),
-('S1003', 'pbkdf2:sha256:600000$GnoYUsBGqKV8VKbd$ad40c5b673b60e099078138d95bf20e1b8a21d83aba18a53f785ac220650ea4d', 'Cynthia Wanjiku', '5B', '15', 0);
+('S1001', 'pbkdf2:sha256:600000$GnoYUsBGqKV8VKbd$ad40c5b673b60e099078138d95bf20e1b8a21d83aba18a53f785ac220650ea4d', 'Amina Yusuf', '4A', '12', 1),
+('S1002', 'pbkdf2:sha256:600000$GnoYUsBGqKV8VKbd$ad40c5b673b60e099078138d95bf20e1b8a21d83aba18a53f785ac220650ea4d', 'Brian Otieno', '6C', '08', 1),
+('S1003', 'pbkdf2:sha256:600000$GnoYUsBGqKV8VKbd$ad40c5b673b60e099078138d95bf20e1b8a21d83aba18a53f785ac220650ea4d', 'Cynthia Wanjiku', '5B', '15', 1),
+('S1004', 'pbkdf2:sha256:600000$GnoYUsBGqKV8VKbd$ad40c5b673b60e099078138d95bf20e1b8a21d83aba18a53f785ac220650ea4d', 'David Kimani', '5A', '03', 1),
+('S1005', 'pbkdf2:sha256:600000$GnoYUsBGqKV8VKbd$ad40c5b673b60e099078138d95bf20e1b8a21d83aba18a53f785ac220650ea4d', 'Esther Njeri', '4C', '20', 0);
 
 INSERT INTO candidates (cid, c_name, c_chair, slogan, logo_url, plan_url) VALUES
 ('C001', 'Nadia Patel', 'Chairperson', 'A voice for every student.', 'https://via.placeholder.com/120x120?text=NP', 'https://example.com/plan/nadia'),
 ('C002', 'Daniel Okello', 'Chairperson', 'Simple leadership, real results.', 'https://via.placeholder.com/120x120?text=DO', 'https://example.com/plan/daniel'),
 ('C003', 'Grace Muthoni', 'Chairperson', 'Working together, achieving more.', 'https://via.placeholder.com/120x120?text=GM', 'https://example.com/plan/grace');
+
+INSERT INTO candidate_image_slots (cid, slot_number) VALUES
+('C001', 2),
+('C002', 1),
+('C003', 3);
 
 INSERT INTO committee_members (cid, student_name, role) VALUES
 ('C001', 'Ibrahim Ali', 'Secretary'),
@@ -40,3 +47,27 @@ INSERT INTO admins (username, password_hash) VALUES
 
 INSERT INTO election_settings (id, voting_open) VALUES
 (1, 1);
+
+-- Sample ballots for ranked-choice/IRV demo:
+-- Round 1 first choices: C001=1, C002=1, C003=2
+-- C001 is eliminated and transfers to C002 in round 2 -> C002 wins 3 to 1.
+INSERT INTO ballots (ballot_id, voted_cid, timestamp, is_blank) VALUES
+(1, NULL, '2025-01-10 09:00:00', 0),
+(2, NULL, '2025-01-10 09:03:00', 0),
+(3, NULL, '2025-01-10 09:07:00', 0),
+(4, NULL, '2025-01-10 09:12:00', 0),
+(5, NULL, '2025-01-10 09:15:00', 1);
+
+INSERT INTO vote_rankings (vote_id, candidate_id, `rank`) VALUES
+(1, 'C001', 1),
+(1, 'C002', 2),
+(1, 'C003', 3),
+(2, 'C002', 1),
+(2, 'C003', 2),
+(2, 'C001', 3),
+(3, 'C003', 1),
+(3, 'C001', 2),
+(3, 'C002', 3),
+(4, 'C003', 1),
+(4, 'C002', 2),
+(4, 'C001', 3);
