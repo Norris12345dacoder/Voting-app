@@ -164,6 +164,11 @@ If tests are not discovered, select **Python: Configure Tests** from the Command
 Palette, choose **unittest**, the project root, and the `test_*.py` pattern.
 Check the Python output panel for discovery errors.
 
+The SQL tests require MariaDB to be running with the app's tables already
+created. They use a temporary copy of the `voters` table and strict SQL mode,
+so they do not change the stored election data. Database connection settings
+come from the app's environment configuration.
+
 ## Demo Accounts
 
 Import `seed_data.sql` first.
