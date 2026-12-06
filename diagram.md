@@ -65,20 +65,20 @@ sequenceDiagram
     AI-->>Flask: Generated essay
     Flask-->>Browser: Candidate JSON and essay JSON
 
-    Browser->>Flask: POST /vote
-    Flask->>MariaDB: START TRANSACTION
+    Browser->>Flask: Select an election and POST /vote
+    Flask->>MariaDB: START TRANSACTION and lock election and voter status
     alt Ranked vote
         Flask->>MariaDB: Insert ballot
         Flask->>MariaDB: Insert ordered vote_rankings rows
     else Blank vote
         Flask->>MariaDB: Insert blank ballot
     end
-    Flask->>MariaDB: Set voter has_voted=1
+    Flask->>MariaDB: Set election_voters.has_voted=1 for this election
     Flask->>MariaDB: COMMIT
     Flask-->>Browser: Success or validation error
 
     Browser->>Flask: GET /admin/results
-    Flask->>MariaDB: Load voters, ballots and rankings
+    Flask->>MariaDB: Load selected election's voters, ballots and rankings
     Flask->>Flask: Calculate round-by-round IRV
     Flask-->>Browser: Results dashboard
 ```
@@ -91,7 +91,7 @@ flowchart TD
     Blank -->|"Yes"| BlankRow["Insert ballot is_blank=1"]
     Blank -->|"No"| RankedRow["Insert ballot is_blank=0"]
     RankedRow --> Ranks["Insert one ranking row per candidate and rank"]
-    BlankRow --> Voted["Set voter.has_voted=1"]
+    BlankRow --> Voted["Set election_voters.has_voted=1"]
     Ranks --> Voted
     Voted --> Results["Read all non-blank rankings"]
 
@@ -107,7 +107,11 @@ flowchart TD
     Transfer --> Round
 ```
 
-## Database schema
+## Legacy database schema
+
+This diagram describes the original single-election schema. The current schema
+is shown in the multi-election section below; legacy columns remain for
+compatibility but are not used for current voting.
 
 ```mermaid
 erDiagram
@@ -197,3 +201,123 @@ erDiagram
 - **Candidate images:** Stored locally under `images/` and served through Flask; profile and plan images are resolved by candidate number or `candidate_image_slots`.
 - **OpenRouter:** Generates candidate essays from stored candidate profile data.
 - **OpenAI-compatible API:** Generates SQL for the admin assistant. The app rejects SQL unless it contains exactly one read-only `SELECT` or `WITH` statement.
+
+## Database design: multiple elections
+
+Each election represents one position, such as chairperson or treasurer. All
+students are eligible. The database retains the legacy `voters.has_voted`,
+`ballots.voted_cid`, and `election_settings` for compatibility; they are not
+used to control current voting.
+
+```mermaid
+erDiagram
+    ELECTIONS {
+        int ELECTION_ID PK
+        string TITLE
+        boolean VOTING_OPEN
+    }
+
+    VOTERS {
+        string SID PK
+        string PASSWORD_HASH
+        string NAME
+        string CLASS
+        string CLASS_NO
+    }
+
+    ELECTION_VOTERS {
+        int ELECTION_ID PK,FK
+        string SID PK,FK
+        boolean HAS_VOTED
+    }
+
+    ADMINS {
+        int ADMIN_ID PK
+        string USERNAME
+        string PASSWORD_HASH
+    }
+
+    CANDIDATES {
+        string CID PK
+        int ELECTION_ID FK
+        string C_NAME
+        string C_CHAIR
+        string SLOGAN
+        string LOGO_URL
+        string PLAN_URL
+    }
+
+    COMMITTEE_MEMBERS {
+        int MEMBER_ID PK
+        string CID FK
+        string STUDENT_NAME
+        string ROLE
+    }
+
+    CHAIR_ACADEMICS {
+        int ACAD_ID PK
+        string CID FK
+        string SUBJECT
+        string SCORE
+    }
+
+    CHAIR_ACHIEVEMENT {
+        int ACHIEVE_ID PK
+        string CID FK
+        string ACHIEVEMENT
+    }
+
+    CANDIDATE_IMAGE_SLOTS {
+        string CID PK,FK
+        int SLOT_NUMBER
+    }
+
+    BALLOTS {
+        int BALLOT_ID PK
+        int ELECTION_ID FK
+        datetime TIMESTAMP
+        boolean IS_BLANK
+    }
+
+    VOTE_RANKINGS {
+        int ID PK
+        int VOTE_ID FK
+        int ELECTION_ID FK
+        string CANDIDATE_ID FK
+        int RANK
+    }
+
+    ELECTIONS ||--o{ ELECTION_VOTERS : "has eligible voters"
+    VOTERS ||--o{ ELECTION_VOTERS : "is eligible for"
+    ELECTIONS ||--o{ CANDIDATES : "has"
+    ELECTIONS ||--o{ BALLOTS : "receives"
+    CANDIDATES ||--o{ COMMITTEE_MEMBERS : "has"
+    CANDIDATES ||--o{ CHAIR_ACADEMICS : "has"
+    CANDIDATES ||--o{ CHAIR_ACHIEVEMENT : "has"
+    CANDIDATES ||--o| CANDIDATE_IMAGE_SLOTS : "uses"
+    BALLOTS ||--o{ VOTE_RANKINGS : "contains"
+    CANDIDATES ||--o{ VOTE_RANKINGS : "is ranked in"
+```
+
+### Design rules
+
+- `election_voters` records voting status per election. Its
+  composite primary key `(election_id, sid)` allows only one status row per
+  voter per election; `has_voted` replaces the voter-wide status. Missing
+  status rows for newly added voters mean they have not voted yet.
+- Store voting-open status on each election instead of using the single-row
+  `election_settings` table. Each candidate record belongs to one election;
+  someone running in multiple elections needs a separate candidate record.
+- A ballot belongs to one election and does not store a voter ID. The
+  application must update the voter status and insert the ballot in one
+  transaction, locking the status row to prevent concurrent duplicate votes.
+- Rankings must refer to a ballot and candidate from the same election.
+  Enforce this with composite foreign keys from `(vote_id, election_id)` to
+  `ballots (ballot_id, election_id)` and from `(candidate_id, election_id)` to
+  `candidates (cid, election_id)`, with corresponding unique keys on both
+  referenced column pairs. Keep `(vote_id, rank)` unique.
+- Not storing a voter ID on a ballot supports anonymity, but timestamps
+  and small voter groups can still reveal information; access controls remain
+  important.
+- Startup migration preserves existing records and converts legacy direct
+  candidate votes into first-preference rankings when no ranking exists.

@@ -12,9 +12,9 @@ from urllib import request as urllib_request
 
 import mysql.connector
 from dotenv import load_dotenv
-from flask import Flask, Response, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from mysql.connector import Error as MySQLError
-from openai import OpenAI
+from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, OpenAI
 from werkzeug.security import check_password_hash
 
 
@@ -44,7 +44,7 @@ DB_CONFIG = {
 
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 OPENROUTER_API_BASE = os.environ.get("OPENROUTER_API_BASE", "https://openrouter.ai/api/v1").rstrip("/")
-OPENROUTER_ESSAY_MODEL = os.environ.get("OPENROUTER_ESSAY_MODEL", "mistralai/mistral-large")
+OPENROUTER_ESSAY_MODEL = os.environ.get("OPENROUTER_ESSAY_MODEL", "mistralai/mistral-large-2512")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")
 AI_SQL_MODEL = os.environ.get("AI_SQL_MODEL", "gpt-4.1-mini")
@@ -285,6 +285,95 @@ def init_db() -> None:
     connection.commit()
     cursor.close()
     connection.close()
+    migrate_elections()
+
+
+def migrate_elections() -> None:
+    """Add multi-election tables and preserve the original election's data."""
+    connection = get_db()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS elections (
+                election_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                title VARCHAR(255) NOT NULL,
+                voting_open TINYINT(1) NOT NULL DEFAULT 0
+            )
+        """)
+        cursor.execute("""
+            INSERT INTO elections (election_id, title, voting_open)
+            SELECT 1, 'Chairperson Election', voting_open
+            FROM election_settings WHERE id = 1
+            ON DUPLICATE KEY UPDATE election_id = VALUES(election_id)
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS election_voters (
+                election_id INT NOT NULL,
+                sid VARCHAR(32) NOT NULL,
+                has_voted TINYINT(1) NOT NULL DEFAULT 0,
+                PRIMARY KEY (election_id, sid),
+                FOREIGN KEY (election_id) REFERENCES elections (election_id),
+                FOREIGN KEY (sid) REFERENCES voters (sid)
+            )
+        """)
+        for table in ("candidates", "ballots", "vote_rankings"):
+            cursor.execute("""
+                SELECT COUNT(*) AS count FROM information_schema.columns
+                WHERE table_schema = %s AND table_name = %s AND column_name = 'election_id'
+            """, (DB_CONFIG["database"], table))
+            if not cursor.fetchone()["count"]:
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN election_id INT NOT NULL DEFAULT 1")
+
+        for table, index, columns in (
+            ("candidates", "uq_candidate_election", "cid, election_id"),
+            ("ballots", "uq_ballot_election", "ballot_id, election_id"),
+        ):
+            cursor.execute("""
+                SELECT COUNT(*) AS count FROM information_schema.statistics
+                WHERE table_schema = %s AND table_name = %s AND index_name = %s
+            """, (DB_CONFIG["database"], table, index))
+            if not cursor.fetchone()["count"]:
+                cursor.execute(f"ALTER TABLE {table} ADD UNIQUE KEY {index} ({columns})")
+
+        constraints = (
+            ("candidates", "fk_candidate_election",
+             "FOREIGN KEY (election_id) REFERENCES elections (election_id)"),
+            ("ballots", "fk_ballot_election",
+             "FOREIGN KEY (election_id) REFERENCES elections (election_id)"),
+            ("vote_rankings", "fk_ranking_ballot_election",
+             "FOREIGN KEY (vote_id, election_id) REFERENCES ballots (ballot_id, election_id) ON DELETE CASCADE"),
+            ("vote_rankings", "fk_ranking_candidate_election",
+             "FOREIGN KEY (candidate_id, election_id) REFERENCES candidates (cid, election_id)"),
+        )
+        for table, name, definition in constraints:
+            cursor.execute("""
+                SELECT COUNT(*) AS count FROM information_schema.table_constraints
+                WHERE constraint_schema = %s AND table_name = %s AND constraint_name = %s
+            """, (DB_CONFIG["database"], table, name))
+            if not cursor.fetchone()["count"]:
+                cursor.execute(f"ALTER TABLE {table} ADD CONSTRAINT {name} {definition}")
+
+        cursor.execute("""
+            INSERT INTO election_voters (election_id, sid, has_voted)
+            SELECT 1, sid, has_voted FROM voters
+            ON DUPLICATE KEY UPDATE has_voted = election_voters.has_voted
+        """)
+        cursor.execute("""
+            INSERT INTO election_voters (election_id, sid, has_voted)
+            SELECT e.election_id, v.sid, 0 FROM elections e CROSS JOIN voters v
+            WHERE 1
+            ON DUPLICATE KEY UPDATE has_voted = election_voters.has_voted
+        """)
+        cursor.execute("""
+            INSERT INTO vote_rankings (vote_id, election_id, candidate_id, `rank`)
+            SELECT b.ballot_id, b.election_id, b.voted_cid, 1 FROM ballots b
+            WHERE b.voted_cid IS NOT NULL AND COALESCE(b.is_blank, 0) = 0
+              AND NOT EXISTS (SELECT 1 FROM vote_rankings vr WHERE vr.vote_id = b.ballot_id)
+        """)
+        connection.commit()
+    finally:
+        cursor.close()
+        connection.close()
 
 
 def strip_code_fences(text: str) -> str:
@@ -311,7 +400,7 @@ def is_read_only_sql(sql: str) -> bool:
     return re.search(forbidden, statement, flags=re.IGNORECASE) is None
 
 
-def generate_sql_with_ai(prompt: str) -> str:
+def generate_sql_with_ai(prompt: str, election_id: int) -> str:
     """Generate a read-only SQL statement from an admin question using an external AI model."""
     prompt = prompt.strip()
     if not prompt:
@@ -335,20 +424,22 @@ def generate_sql_with_ai(prompt: str) -> str:
                     "Generate exactly one read-only SQL query and output SQL only with no markdown, no comments, and no explanation. "
                     "If the user's request is unrelated to this database or cannot be answered from this schema, output exactly: unrelated "
                     "Use only SELECT or WITH. Never output INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE, GRANT, REVOKE, REPLACE, CALL, SET, or multiple statements. "
-                    "Domain semantics: The election is single-position for student association chairperson. In user language, chairman, chairmen, and chairperson mean the same role. "
-                    "Each record in candidates represents one candidate running for this single chairperson position. "
-                    "Table voters: sid (PK), password_hash, name, class (CHAR(2), e.g. 4A), class_no, has_voted (0/1). "
-                    "Table candidates: cid (PK), c_name (candidate name), c_chair (position label, usually Chairperson), slogan, logo_url, plan_url. "
-                    "Table ballots: ballot_id (PK), voted_cid (deprecated nullable legacy field), timestamp (vote time), is_blank (0/1). Each row is one submitted ballot. "
-                    "Table vote_rankings: id (PK), vote_id (FK to ballots.ballot_id), candidate_id (FK to candidates.cid), rank (integer; lower means higher preference). "
+                    "Each election is for one position and has its own candidates, voters and ballots. "
+                    "Table elections: election_id (PK), title, voting_open (0/1). "
+                    "Table voters: sid (PK), password_hash, name, class, class_no; has_voted is a deprecated legacy column. "
+                    "Table election_voters: election_id, sid (composite PK), has_voted (0/1). All students are eligible, and missing status rows mean not voted. "
+                    "Table candidates: cid (PK), election_id (FK), c_name, c_chair, slogan, logo_url, plan_url. "
+                    "Table ballots: ballot_id (PK), election_id (FK), voted_cid (deprecated legacy field), timestamp, is_blank (0/1). "
+                    "Table vote_rankings: id (PK), election_id, vote_id, candidate_id, rank (integer; lower means higher preference). "
                     "Table committee_members: member_id (PK), cid (FK to candidates.cid), student_name, role. This stores campaign team members for each candidate. "
                     "Table chair_academics: acad_id (PK), cid (FK to candidates.cid), subject, score. This stores academic records for each candidate's chairperson profile. "
                     "Table chair_achievement: achieve_id (PK), cid (FK to candidates.cid), achievement. This stores achievements for each candidate's chairperson profile. "
-                    "Table election_settings: id (PK, single row id=1), voting_open (0/1). "
                     "Table admins: admin_id (PK), username, password_hash. "
-                    "Relationship summary: candidates 1-to-many committee_members, chair_academics, chair_achievement, and vote_rankings. ballots 1-to-many vote_rankings via ballots.ballot_id = vote_rankings.vote_id. "
-                    "voters.has_voted indicates whether that voter has cast a ballot, but ballots does not store sid. "
+                    "Join election_voters to voters by sid and elections by election_id. "
+                    "Join rankings to ballots and candidates using both their IDs and election_id. Ballots do not store sid. "
+                    "election_settings and voters.has_voted are legacy and must not be used for current voting status. "
                     "For first-preference totals, join candidates to vote_rankings filtered at rank=1 and then to ballots with is_blank=0. "
+                    f"The selected election_id is {election_id}. Scope election-specific questions to it unless the user asks otherwise. "
                     "Prefer stable output ordering with ORDER BY for lists."
                 ),
             },
@@ -378,10 +469,11 @@ def parse_ranked_choices(raw: str) -> list[str]:
     return [item.strip() for item in (raw or "").split(",") if item.strip()]
 
 
-def build_irv_summary(connection: DBConnection) -> dict:
+def build_irv_summary(connection: DBConnection, election_id: int) -> dict:
     """Compute round-by-round Instant-Runoff Voting results from ranked ballots."""
     candidate_rows = connection.execute(
-        "SELECT cid, c_name FROM candidates ORDER BY c_name ASC"
+        "SELECT cid, c_name FROM candidates WHERE election_id = %s ORDER BY c_name ASC",
+        (election_id,),
     ).fetchall()
     candidate_ids = [row["cid"] for row in candidate_rows]
     candidate_name_by_id = {row["cid"]: row["c_name"] for row in candidate_rows}
@@ -391,9 +483,10 @@ def build_irv_summary(connection: DBConnection) -> dict:
         SELECT vr.vote_id, vr.candidate_id, vr.`rank`
         FROM vote_rankings vr
         JOIN ballots b ON b.ballot_id = vr.vote_id
-        WHERE COALESCE(b.is_blank, 0) = 0
+        WHERE b.election_id = %s AND COALESCE(b.is_blank, 0) = 0
         ORDER BY vr.vote_id ASC, vr.`rank` ASC
-        """
+        """,
+        (election_id,),
     ).fetchall()
 
     ballots_by_id: dict[int, list[str]] = {}
@@ -401,7 +494,8 @@ def build_irv_summary(connection: DBConnection) -> dict:
         ballots_by_id.setdefault(int(row["vote_id"]), []).append(row["candidate_id"])
 
     blank_ballots = connection.execute(
-        "SELECT COUNT(*) AS count FROM ballots WHERE COALESCE(is_blank, 0) = 1"
+        "SELECT COUNT(*) AS count FROM ballots WHERE election_id = %s AND COALESCE(is_blank, 0) = 1",
+        (election_id,),
     ).fetchone()["count"]
 
     active_candidates = set(candidate_ids)
@@ -611,9 +705,8 @@ def generate_candidate_essay(profile: dict) -> str:
         "You are writing a persuasive school election essay. "
         "Return exactly three paragraphs and nothing else. "
         "Paragraph 1 must introduce the candidate. "
-        "Paragraph 2 must introduce the chairperson himself using the academic, committee, and achievement information. "
-        "Paragraph 3 must explain why students should vote for him. "
-        "Use he/him pronouns. "
+        "Paragraph 2 must introduce the candidate using the academic, committee, and achievement information. "
+        "Paragraph 3 must explain why students should vote for the candidate. "
         "Do not use headings, bullets, numbering, or markdown."
     )
     user_prompt = build_candidate_essay_prompt(profile)
@@ -638,10 +731,20 @@ def generate_candidate_essay(profile: dict) -> str:
     try:
         with urllib_request.urlopen(request_object, timeout=60) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except (urllib_error.URLError, TimeoutError, ValueError) as exc:
-        raise ValueError(
-            f"Candidate essay generation failed. Check that OPENROUTER_API_KEY is valid and that the model '{OPENROUTER_ESSAY_MODEL}' is available on {OPENROUTER_API_BASE}."
-        ) from exc
+    except urllib_error.HTTPError as exc:
+        reasons = {
+            401: "Check that the OpenRouter API key is valid.",
+            402: "Check the OpenRouter account balance and credits.",
+            403: "Check the OpenRouter account and model access permissions.",
+            404: "Check the OpenRouter API base URL and model name.",
+            429: "The service is rate limited; try again later.",
+        }
+        reason = reasons.get(exc.code, "Check the OpenRouter service and model configuration.")
+        raise ValueError(f"OpenRouter returned HTTP {exc.code}. {reason}") from exc
+    except (urllib_error.URLError, TimeoutError) as exc:
+        raise ValueError("Could not connect to OpenRouter. Check the network connection and API base URL.") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("OpenRouter returned an invalid response.") from exc
 
     choices = payload.get("choices", []) if isinstance(payload, dict) else []
     essay = ""
@@ -695,12 +798,38 @@ def admin_required(view):
     return wrapper
 
 
-def election_is_open() -> bool:
-    """Read current election status from settings table."""
+def selected_election(connection):
+    elections = connection.execute(
+        "SELECT election_id, title, voting_open FROM elections ORDER BY election_id"
+    ).fetchall()
+    if not elections:
+        abort(503, description="No elections are configured.")
+    election = next(
+        (item for item in elections if item["election_id"] == session.get("election_id")),
+        elections[0],
+    )
+    session["election_id"] = election["election_id"]
+    return election, elections
+
+
+@app.route("/select-election", methods=["POST"])
+def select_election():
+    if "voter_sid" not in session and not session.get("admin_logged_in"):
+        return redirect(url_for("login"))
+    election_id = request.form.get("election_id", type=int)
     connection = get_db()
-    setting = connection.execute("SELECT voting_open FROM election_settings WHERE id = 1").fetchone()
+    election = connection.execute(
+        "SELECT election_id FROM elections WHERE election_id = %s", (election_id,)
+    ).fetchone()
     connection.close()
-    return bool(setting["voting_open"]) if setting else False
+    if not election:
+        abort(404)
+    session["election_id"] = election_id
+    allowed = {"home", "candidates", "vote"} if "voter_sid" in session else {"admin_results"}
+    destination = request.form.get("destination")
+    if destination not in allowed:
+        destination = "home" if "voter_sid" in session else "admin_results"
+    return redirect(url_for(destination))
 
 
 @app.route("/")
@@ -759,9 +888,11 @@ def logout():
 def home():
     # Home page shows intro text and election status.
     connection = get_db()
+    election, elections = selected_election(connection)
     voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()
     connection.close()
-    return render_template("home.html", voter=voter, election_open=election_is_open())
+    return render_template("home.html", voter=voter, election=election, elections=elections,
+                           election_open=bool(election["voting_open"]))
 
 
 @app.route("/candidates")
@@ -769,9 +900,13 @@ def home():
 def candidates():
     # Candidate list used by the jQuery dropdown selector.
     connection = get_db()
-    candidates = connection.execute("SELECT cid, c_name FROM candidates ORDER BY c_name ASC").fetchall()
+    election, elections = selected_election(connection)
+    candidates = connection.execute(
+        "SELECT cid, c_name FROM candidates WHERE election_id = %s ORDER BY c_name ASC",
+        (election["election_id"],),
+    ).fetchall()
     connection.close()
-    return render_template("candidates.html", candidates=candidates)
+    return render_template("candidates.html", candidates=candidates, election=election, elections=elections)
 
 
 @app.route("/images/<path:filename>")
@@ -835,79 +970,103 @@ def candidate_essay_api(cid: str):
     # Generate a 3-paragraph essay from the candidate profile using the external AI model.
     try:
         profile = fetch_candidate_profile(cid)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except MySQLError:
+        app.logger.exception("Failed to load candidate profile")
+        return jsonify({"error": "The candidate essay could not be generated right now."}), 502
+    try:
         essay = generate_candidate_essay(profile)
         return jsonify({"cid": cid, "essay": essay})
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 404
-    except (MySQLError, Exception):
-        return jsonify({"error": "The candidate essay could not be generated right now."}), 502
+        return jsonify({"error": str(exc)}), 502
 
 
 @app.route("/vote", methods=["GET", "POST"])
 @login_required
 def vote():
-    # Voting route enforces one vote per student.
     connection = get_db()
-    voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()
-    candidates = connection.execute("SELECT cid, c_name FROM candidates ORDER BY c_name ASC").fetchall()
-    election_open = election_is_open()
+    election, elections = selected_election(connection)
+    election_id = election["election_id"]
+    voter = connection.execute("""
+        SELECT v.sid, v.name, COALESCE(ev.has_voted, 0) AS has_voted
+        FROM voters v LEFT JOIN election_voters ev
+          ON ev.sid = v.sid AND ev.election_id = %s
+        WHERE v.sid = %s
+    """, (election_id, session["voter_sid"])).fetchone()
+    if not voter:
+        connection.close()
+        session.clear()
+        return redirect(url_for("login"))
+    candidates = connection.execute(
+        "SELECT cid, c_name FROM candidates WHERE election_id = %s ORDER BY c_name ASC",
+        (election_id,),
+    ).fetchall()
+    election_open = bool(election["voting_open"])
     error = None
     success = None
 
     if request.method == "POST":
+        submitted_election = request.form.get("election_id", type=int)
         cast_blank_vote = request.form.get("cast_blank_vote") == "1"
         ranked_choices = parse_ranked_choices(request.form.get("ranked_choices", ""))
         valid_candidate_ids = {row["cid"] for row in candidates}
 
-        if not election_open:
-            error = "Voting is currently closed."
-        elif voter["has_voted"]:
-            error = "You have already voted."
+        if submitted_election != election_id:
+            error = "The selected election changed. Please review your ballot and try again."
         elif cast_blank_vote and ranked_choices:
             error = "Choose either a blank vote or ranked candidates, not both."
-        elif cast_blank_vote:
-            try:
-                # Transaction keeps ballot insert and voter status update in sync.
-                connection.execute("START TRANSACTION")
-                connection.execute(
-                    "INSERT INTO ballots (voted_cid, timestamp, is_blank) VALUES (%s, %s, %s)",
-                    (None, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), 1),
-                )
-                connection.execute("UPDATE voters SET has_voted = 1 WHERE sid = %s", (session["voter_sid"],))
-                connection.commit()
-                success = "Your blank vote has been submitted successfully."
-                voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()
-            except MySQLError:
-                connection.rollback()
-                error = "Unable to submit your vote right now."
+        elif not cast_blank_vote and not ranked_choices:
+            error = "Please submit at least one ranked candidate or cast a blank vote."
+        elif any(cid not in valid_candidate_ids for cid in ranked_choices):
+            error = "Please submit valid ranked candidates."
         else:
-            if not ranked_choices:
-                error = "Please submit at least one ranked candidate or cast a blank vote."
-            elif any(cid not in valid_candidate_ids for cid in ranked_choices):
-                error = "Please submit valid ranked candidates."
-            else:
-                try:
-                    # Transaction keeps ballot insert and voter status update in sync.
-                    connection.execute("START TRANSACTION")
+            try:
+                connection.execute("START TRANSACTION")
+                locked_election = connection.execute(
+                    "SELECT voting_open FROM elections WHERE election_id = %s FOR UPDATE",
+                    (election_id,),
+                ).fetchone()
+                connection.execute("""
+                    INSERT INTO election_voters (election_id, sid, has_voted)
+                    VALUES (%s, %s, 0)
+                    ON DUPLICATE KEY UPDATE sid = VALUES(sid)
+                """, (election_id, session["voter_sid"]))
+                status = connection.execute("""
+                    SELECT has_voted FROM election_voters
+                    WHERE election_id = %s AND sid = %s FOR UPDATE
+                """, (election_id, session["voter_sid"])).fetchone()
+                election_open = bool(locked_election["voting_open"])
+                voter["has_voted"] = status["has_voted"]
+                if not election_open:
+                    error = "Voting is currently closed."
+                elif voter["has_voted"]:
+                    error = "You have already voted."
+                else:
                     insert_cursor = connection.execute(
-                        "INSERT INTO ballots (voted_cid, timestamp, is_blank) VALUES (%s, %s, %s)",
-                        (None, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), 0),
+                        "INSERT INTO ballots (election_id, voted_cid, timestamp, is_blank) VALUES (%s, %s, %s, %s)",
+                        (election_id, None, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), int(cast_blank_vote)),
                     )
                     vote_id = insert_cursor.lastrowid
-
                     for rank_value, cid in enumerate(ranked_choices, start=1):
                         connection.execute(
-                            "INSERT INTO vote_rankings (vote_id, candidate_id, `rank`) VALUES (%s, %s, %s)",
-                            (vote_id, cid, rank_value),
+                            "INSERT INTO vote_rankings (vote_id, election_id, candidate_id, `rank`) VALUES (%s, %s, %s, %s)",
+                            (vote_id, election_id, cid, rank_value),
                         )
-
-                    connection.execute("UPDATE voters SET has_voted = 1 WHERE sid = %s", (session["voter_sid"],))
+                    connection.execute(
+                        "UPDATE election_voters SET has_voted = 1 WHERE election_id = %s AND sid = %s",
+                        (election_id, session["voter_sid"]),
+                    )
                     connection.commit()
-                    success = "Your ranked ballot has been submitted successfully."
-                    voter = connection.execute("SELECT * FROM voters WHERE sid = %s", (session["voter_sid"],)).fetchone()
-                except MySQLError:
+                    voter["has_voted"] = 1
+                    success = ("Your blank vote has been submitted successfully." if cast_blank_vote
+                               else "Your ranked ballot has been submitted successfully.")
+                if error:
                     connection.rollback()
-                    error = "Unable to submit your vote right now."
+            except MySQLError:
+                connection.rollback()
+                app.logger.exception("Failed to submit ballot")
+                error = "Unable to submit your vote right now."
 
     can_vote = election_open and not bool(voter["has_voted"])
     connection.close()
@@ -915,6 +1074,8 @@ def vote():
         "vote.html",
         voter=voter,
         candidates=candidates,
+        election=election,
+        elections=elections,
         election_open=election_open,
         can_vote=can_vote,
         error=error,
@@ -949,9 +1110,14 @@ def admin_login():
 def admin_results():
     # Compute round-by-round IRV results for the admin dashboard.
     connection = get_db()
+    election, elections = selected_election(connection)
+    election_id = election["election_id"]
     total_voters = connection.execute("SELECT COUNT(*) AS count FROM voters").fetchone()["count"]
-    voted_count = connection.execute("SELECT COUNT(*) AS count FROM voters WHERE has_voted = 1").fetchone()["count"]
-    irv_summary = build_irv_summary(connection)
+    voted_count = connection.execute(
+        "SELECT COUNT(*) AS count FROM election_voters WHERE election_id = %s AND has_voted = 1",
+        (election_id,),
+    ).fetchone()["count"]
+    irv_summary = build_irv_summary(connection, election_id)
     connection.close()
 
     final_round = irv_summary["rounds"][-1] if irv_summary["rounds"] else {"totals": []}
@@ -970,9 +1136,90 @@ def admin_results():
         total_votes=total_votes,
         turnout=turnout,
         irv=irv_summary,
-        voting_open=election_is_open(),
+        voting_open=bool(election["voting_open"]),
+        election=election,
+        elections=elections,
         admin_username=session.get("admin_username", "admin"),
     )
+
+
+@app.route("/admin/elections", methods=["POST"])
+@admin_required
+def create_election():
+    title = request.form.get("title", "").strip()
+    if not title or len(title) > 255:
+        flash("Enter an election title of at most 255 characters.", "error")
+        return redirect(url_for("admin_results"))
+    connection = get_db()
+    try:
+        cursor = connection.execute(
+            "INSERT INTO elections (title, voting_open) VALUES (%s, 0)", (title,)
+        )
+        election_id = cursor.lastrowid
+        connection.execute(
+            "INSERT INTO election_voters (election_id, sid) SELECT %s, sid FROM voters",
+            (election_id,),
+        )
+        connection.commit()
+        session["election_id"] = election_id
+        flash("Election created. Add candidates before opening voting.", "success")
+    except MySQLError:
+        connection.rollback()
+        app.logger.exception("Failed to create election")
+        flash("Unable to create the election.", "error")
+    finally:
+        connection.close()
+    return redirect(url_for("admin_results"))
+
+
+@app.route("/admin/candidates", methods=["POST"])
+@admin_required
+def create_candidate():
+    fields = {
+        "cid": request.form.get("cid", "").strip(),
+        "c_name": request.form.get("c_name", "").strip(),
+        "c_chair": request.form.get("c_chair", "").strip(),
+        "slogan": request.form.get("slogan", "").strip(),
+        "logo_url": request.form.get("logo_url", "").strip(),
+        "plan_url": request.form.get("plan_url", "").strip(),
+    }
+    limits = {"cid": 32, "c_name": 255, "c_chair": 100, "slogan": 255, "logo_url": 255, "plan_url": 255}
+    if any(not value or len(value) > limits[key] for key, value in fields.items()):
+        flash("Complete all candidate fields within their length limits.", "error")
+        return redirect(url_for("admin_results"))
+    connection = get_db()
+    election, _ = selected_election(connection)
+    if request.form.get("election_id", type=int) != election["election_id"]:
+        connection.close()
+        abort(400, description="The selected election changed. Please try again.")
+    try:
+        connection.execute("START TRANSACTION")
+        connection.execute(
+            "SELECT election_id FROM elections WHERE election_id = %s FOR UPDATE",
+            (election["election_id"],),
+        ).fetchone()
+        ballot_count = connection.execute(
+            "SELECT COUNT(*) AS count FROM ballots WHERE election_id = %s",
+            (election["election_id"],),
+        ).fetchone()["count"]
+        if ballot_count:
+            connection.rollback()
+            flash("Candidates cannot be added after voting has started.", "error")
+        else:
+            connection.execute("""
+                INSERT INTO candidates (cid, election_id, c_name, c_chair, slogan, logo_url, plan_url)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """, (fields["cid"], election["election_id"], fields["c_name"], fields["c_chair"],
+                  fields["slogan"], fields["logo_url"], fields["plan_url"]))
+            connection.commit()
+            flash("Candidate added.", "success")
+    except MySQLError:
+        connection.rollback()
+        app.logger.exception("Failed to add candidate")
+        flash("Unable to add the candidate. Candidate IDs must be unique.", "error")
+    finally:
+        connection.close()
+    return redirect(url_for("admin_results"))
 
 
 @app.route("/admin/export-results")
@@ -980,9 +1227,14 @@ def admin_results():
 def export_results():
     # Download the current IRV results as a CSV file for evidence and reporting.
     connection = get_db()
+    election, _ = selected_election(connection)
+    election_id = election["election_id"]
     total_voters = connection.execute("SELECT COUNT(*) AS count FROM voters").fetchone()["count"]
-    voted_count = connection.execute("SELECT COUNT(*) AS count FROM voters WHERE has_voted = 1").fetchone()["count"]
-    irv_summary = build_irv_summary(connection)
+    voted_count = connection.execute(
+        "SELECT COUNT(*) AS count FROM election_voters WHERE election_id = %s AND has_voted = 1",
+        (election_id,),
+    ).fetchone()["count"]
+    irv_summary = build_irv_summary(connection, election_id)
     connection.close()
 
     final_round = irv_summary["rounds"][-1] if irv_summary["rounds"] else {"totals": []}
@@ -995,8 +1247,9 @@ def export_results():
 
     buffer = StringIO()
     writer = csv.writer(buffer)
+    writer.writerow(["election", election["title"]])
     writer.writerow(["generated_at", datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")])
-    writer.writerow(["voting_open", "yes" if election_is_open() else "no"])
+    writer.writerow(["voting_open", "yes" if election["voting_open"] else "no"])
     writer.writerow(["total_voters", total_voters])
     writer.writerow(["voted_count", voted_count])
     writer.writerow(["turnout_percent", turnout])
@@ -1045,8 +1298,15 @@ def export_results():
 def toggle_voting():
     # Simple open/close switch for voting.
     connection = get_db()
-    current = connection.execute("SELECT voting_open FROM election_settings WHERE id = 1").fetchone()["voting_open"]
-    connection.execute("UPDATE election_settings SET voting_open = %s WHERE id = 1", (0 if current else 1,))
+    election, _ = selected_election(connection)
+    submitted_id = request.form.get("election_id", type=int)
+    if submitted_id != election["election_id"]:
+        connection.close()
+        abort(400, description="The selected election changed. Please try again.")
+    connection.execute(
+        "UPDATE elections SET voting_open = 1 - voting_open WHERE election_id = %s",
+        (submitted_id,),
+    )
     connection.commit()
     connection.close()
     return redirect(url_for("admin_results"))
@@ -1057,7 +1317,8 @@ def toggle_voting():
 def api_results():
     # JSON results endpoint returns latest-round IRV totals.
     connection = get_db()
-    irv_summary = build_irv_summary(connection)
+    election, _ = selected_election(connection)
+    irv_summary = build_irv_summary(connection, election["election_id"])
     connection.close()
     final_round = irv_summary["rounds"][-1] if irv_summary["rounds"] else {"totals": []}
     rows = [{"cid": row["cid"], "c_name": row["name"], "votes": row["votes"]} for row in final_round["totals"]]
@@ -1072,7 +1333,10 @@ def admin_query_assistant():
     prompt = payload.get("prompt", "").strip()
 
     try:
-        sql = generate_sql_with_ai(prompt)
+        connection = get_db()
+        election, _ = selected_election(connection)
+        connection.close()
+        sql = generate_sql_with_ai(prompt, election["election_id"])
         if sql.strip().lower() == "unrelated":
             return jsonify({"error": "unrelated"}), 400
         if not is_read_only_sql(sql):
@@ -1093,13 +1357,29 @@ def admin_query_assistant():
         return jsonify({"error": str(exc)}), 400
     except MySQLError:
         return jsonify({"error": "The generated SQL could not be executed."}), 400
-    except Exception:
-        return jsonify({"error": "Unable to generate SQL from the AI model right now."}), 502
+    except APIStatusError as exc:
+        reasons = {
+            401: "Check that the API key is valid.",
+            402: "Check the account balance and credits.",
+            403: "Check the account and model access permissions.",
+            404: "Check the API base URL and SQL model name.",
+            429: "The service is rate limited; try again later.",
+        }
+        reason = reasons.get(exc.status_code, "Check the AI service and SQL model configuration.")
+        return jsonify({"error": f"AI provider returned HTTP {exc.status_code}. {reason}"}), 502
+    except APITimeoutError:
+        return jsonify({"error": "The AI provider timed out. Please try again."}), 502
+    except APIConnectionError:
+        return jsonify({"error": "Could not connect to the AI provider. Check the network and API base URL."}), 502
+    except APIError:
+        return jsonify({"error": "The AI provider returned an invalid response."}), 502
 
 
 if __name__ == "__main__":
     try:
         init_db()
     except MySQLError as exc:
+        if database_is_available():
+            raise
         print(f"MariaDB is not available yet: {exc}")
     app.run(debug=True, host="127.0.0.1", port=int(os.environ.get("PORT", "5000")))

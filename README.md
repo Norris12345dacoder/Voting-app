@@ -9,7 +9,8 @@ This project is a Flask + MariaDB school election system with Ranked-Choice Voti
 - Candidate essay generation from OpenRouter
 - Ranked ballot submission (multiple ordered choices)
 - Optional blank vote submission
-- One-vote-per-student enforcement
+- Multiple elections, with one vote per student per election
+- Admin creation of elections and candidates
 - Admin login with protected dashboard
 - Live IRV round computation and current standings
 - CSV export of election results and IRV round data
@@ -30,11 +31,12 @@ This project is a Flask + MariaDB school election system with Ranked-Choice Voti
 
 - `app.py`: Main Flask application logic
 - `seed_data.sql`: Optional demo rows for local testing
+- `patch.sql`: Reference SQL for the multi-election migration
 - `templates/`: Jinja HTML templates
 - `static/style.css`: App styling
 - `docker-compose.yml`: MariaDB and phpMyAdmin services
 - `.env.example`: Environment variable template
-- `diagram.md`: Original schema reference
+- `diagram.md`: Current and legacy schema diagrams
 - `APP_PY_LINE_BY_LINE.md`: Beginner-focused line-by-line explanation of app.py
 
 ## How It Works
@@ -43,11 +45,11 @@ This project is a Flask + MariaDB school election system with Ranked-Choice Voti
 
 - Students use `/login`.
 - Admins use `/admin`.
-- Sessions are stored server-side and used by route guards.
+- Flask signed session cookies are used by route guards.
 
 ### 2) Candidate Data
 
-- `/candidates` shows candidate list.
+- Students select an election; `/candidates` shows its candidates.
 - `/api/candidate/<cid>` returns full candidate details.
 - `/images/<filename>` serves candidate assets.
 - `/api/candidate-essay/<cid>` generates a 3-paragraph candidate essay through OpenRouter.
@@ -56,12 +58,17 @@ This project is a Flask + MariaDB school election system with Ranked-Choice Voti
 
 - Students submit ordered candidate preferences.
 - Students may cast a blank vote.
-- The app verifies election-open state and one-vote-only rule.
-- Ballot insert and voter status update happen in one DB transaction.
+- Every student is eligible for every election.
+- The app checks whether the selected election is open and whether the student
+  has already voted in it.
+- Ballot insert and per-election voter status update happen in one DB
+  transaction. Ballots do not store voter IDs.
 
 ### 4) Admin Results
 
 - Admin dashboard computes IRV rounds from stored rankings.
+- Admins can create elections, add candidates before the first ballot, and
+  open or close voting separately for each election. New elections start closed.
 - Current standings come from the latest IRV round.
 - `/api/results` returns final-round totals as JSON.
 - `/admin/export-results` exports election and per-round IRV data as CSV.
@@ -72,6 +79,8 @@ This project is a Flask + MariaDB school election system with Ranked-Choice Voti
 - The AI produces one SQL query.
 - The app accepts only a single read-only `SELECT` / `WITH` statement.
 - Query executes against MariaDB and returns tabular JSON.
+- Provider errors show the HTTP status or connection problem without exposing
+  the API key or provider response.
 
 ## Environment Variables
 
@@ -93,12 +102,17 @@ AI SQL:
 - `OPENAI_API_KEY` (or `OPENROUTER_API_KEY`)
 - `OPENAI_BASE_URL` (optional)
 - `AI_SQL_MODEL`
+- `OPENROUTER_SQL_MODEL` (optional model override when using OpenRouter for SQL)
 
 Candidate essay:
 
 - `OPENROUTER_API_KEY`
 - `OPENROUTER_API_BASE` (optional)
-- `OPENROUTER_ESSAY_MODEL` (default: `mistralai/mistral-large`)
+- `OPENROUTER_ESSAY_MODEL` (default: `mistralai/mistral-large-2512`)
+
+Essay errors report the OpenRouter HTTP status without exposing the API key.
+For example, 401 indicates an authentication problem, 402 points to credits,
+and 429 indicates rate limiting. Network errors are reported separately.
 
 ## Setup
 
@@ -122,16 +136,16 @@ python3.11 -m venv .venv
 
 4. Create `.env` from `.env.example` and set secrets locally.
 
-5. Optionally import demo data:
-
-```bash
-mysql -h 127.0.0.1 -P 3306 -u voting_user -p voting_app < seed_data.sql
-```
-
-6. Run app:
+5. Start the app once to create or migrate the tables:
 
 ```bash
 .venv/bin/python app.py
+```
+
+6. Optionally import demo data into an empty database:
+
+```bash
+mysql -h 127.0.0.1 -P 3306 -u voting_user -p voting_app < seed_data.sql
 ```
 
 If port 5000 is occupied on macOS, run on 5001:
@@ -151,6 +165,25 @@ phpMyAdmin login:
 - Server: `mariadb`
 - Username: `voting_user`
 - Password: `voting_pass`
+
+## Upgrading an existing database
+
+Back up the database before starting the updated app, for example by exporting
+it in phpMyAdmin. Startup creates the default **Chairperson Election**, carries
+over the existing candidates, ballots, rankings, voting-open setting and voter
+statuses, and adds multi-election constraints. Existing records are not deleted.
+The old `voters.has_voted`, `ballots.voted_cid` and `election_settings` remain
+for compatibility but are no longer used for current voting; do not edit them
+to control an election.
+
+MariaDB schema changes commit separately. If a migration fails, the app reports
+the error instead of starting against a partially migrated database. Correct
+the issue and restart to retry, or restore the backup. Stop other app instances
+while upgrading.
+
+`patch.sql` documents the SQL behind this automatic migration. It is a
+one-time reference for the previous schema, not a script to rerun on an
+already-migrated database.
 
 ## Tests
 

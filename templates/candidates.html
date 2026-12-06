@@ -12,10 +12,13 @@
 </nav>
 
 <main class="page-wrap page-stack">
+    <section class="panel">
+        {% include "_election_selector.html" %}
+    </section>
     <section class="panel page-banner reveal-card">
         <span class="eyebrow">Candidate Review</span>
         <h1>Compare each campaign before you vote.</h1>
-        <p>Browse the chairperson candidates, open their campaign plan pages, and read a generated election profile before making your choice.</p>
+        <p>Browse candidates for {{ election.title }}, open their campaign plan pages, and read a generated election profile before making your choice.</p>
     </section>
 
     <div class="two-column candidate-layout">
@@ -53,24 +56,31 @@
 let currentPlanImages = [];
 let currentPlanIndex = 0;
 
+function escapeHtml(value) {
+    return $('<div>').text(value || '').html().replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 function renderCandidate(data) {
-    let committee = data.committee.map(item => `<li><strong>${item.role}</strong>: ${item.student_name}</li>`).join('');
-    let academics = data.academics.map(item => `<li>${item.subject}: ${item.score}</li>`).join('');
-    let achievements = data.achievements.map(item => `<li>${item.achievement}</li>`).join('');
-    const profileImage = data.profile_image_url || data.logo_url;
+    let committee = data.committee.map(item => `<li><strong>${escapeHtml(item.role)}</strong>: ${escapeHtml(item.student_name)}</li>`).join('');
+    let academics = data.academics.map(item => `<li>${escapeHtml(item.subject)}: ${escapeHtml(item.score)}</li>`).join('');
+    let achievements = data.achievements.map(item => `<li>${escapeHtml(item.achievement)}</li>`).join('');
+    const profileImage = escapeHtml(data.profile_image_url || data.logo_url);
+    const name = escapeHtml(data.c_name);
+    const position = escapeHtml(data.c_chair);
+    const slogan = escapeHtml(data.slogan);
     const planCount = Array.isArray(data.plan_images) ? data.plan_images.length : 0;
 
     $('#candidateDetails').removeClass('candidate-loading');
 
     $('#candidateDetails').html(`
         <div class="candidate-profile-header">
-            <img src="${profileImage}" alt="${data.c_name}" class="candidate-logo candidate-portrait">
+            <img src="${profileImage}" alt="${name}" class="candidate-logo candidate-portrait">
             <div class="candidate-profile-copy">
-                <span class="section-chip candidate-role-chip">${data.c_chair}</span>
-                <h3>${data.c_name}</h3>
-                <p class="candidate-slogan">${data.slogan}</p>
+                <span class="section-chip candidate-role-chip">${position}</span>
+                <h3>${name}</h3>
+                <p class="candidate-slogan">${slogan}</p>
                 <div class="candidate-action-row">
-                    <button type="button" class="secondary-btn plan-btn" data-candidate-name="${data.c_name}">View campaign plan</button>
+                    <button type="button" class="secondary-btn plan-btn" data-candidate-name="${name}">View campaign plan</button>
                     <span class="mini-note">${planCount} plan page${planCount === 1 ? '' : 's'} available</span>
                 </div>
             </div>

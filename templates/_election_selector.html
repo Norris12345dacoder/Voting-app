@@ -1,0 +1,12 @@
+<form method="post" action="{{ url_for('select_election') }}" class="stacked-form">
+    <label for="election_id">Select election</label>
+    <select id="election_id" name="election_id">
+        {% for item in elections %}
+        <option value="{{ item.election_id }}" {% if item.election_id == election.election_id %}selected{% endif %}>
+            {{ item.title }}
+        </option>
+        {% endfor %}
+    </select>
+    <input type="hidden" name="destination" value="{{ request.endpoint }}">
+    <button class="secondary-btn" type="submit">Change election</button>
+</form>

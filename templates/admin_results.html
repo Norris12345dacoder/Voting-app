@@ -11,16 +11,52 @@
 </nav>
 
 <main class="page-wrap page-stack">
+    <section class="panel">
+        {% include "_election_selector.html" %}
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+            <div class="alert {{ category }}">{{ message }}</div>
+            {% endfor %}
+        {% endwith %}
+        <details>
+            <summary>Create an election</summary>
+            <form method="post" action="{{ url_for('create_election') }}" class="stacked-form">
+                <label for="title">Election title</label>
+                <input id="title" name="title" maxlength="255" required>
+                <button class="secondary-btn" type="submit">Create closed election</button>
+            </form>
+        </details>
+        <details>
+            <summary>Add a candidate to {{ election.title }}</summary>
+            <form method="post" action="{{ url_for('create_candidate') }}" class="stacked-form">
+                <input type="hidden" name="election_id" value="{{ election.election_id }}">
+                <label for="cid">Candidate ID (unique across elections)</label>
+                <input id="cid" name="cid" maxlength="32" required>
+                <label for="c_name">Candidate name</label>
+                <input id="c_name" name="c_name" maxlength="255" required>
+                <label for="c_chair">Position</label>
+                <input id="c_chair" name="c_chair" maxlength="100" required>
+                <label for="slogan">Slogan</label>
+                <input id="slogan" name="slogan" maxlength="255" required>
+                <label for="logo_url">Logo URL</label>
+                <input id="logo_url" name="logo_url" maxlength="255" required>
+                <label for="plan_url">Plan URL</label>
+                <input id="plan_url" name="plan_url" maxlength="255" required>
+                <button class="secondary-btn" type="submit">Add candidate</button>
+            </form>
+        </details>
+    </section>
     <section class="panel dashboard-shell reveal-card">
         <div class="results-header">
             <div>
                 <span class="eyebrow">Election Control Room</span>
-                <h2>Live Voting Scores</h2>
+                <h2>Live Voting Scores: {{ election.title }}</h2>
                 <p>Results are visible during and after voting.</p>
             </div>
             <div class="results-actions">
                 <a class="secondary-btn" href="{{ url_for('export_results') }}">Download CSV</a>
                 <form method="post" action="{{ url_for('toggle_voting') }}">
+                    <input type="hidden" name="election_id" value="{{ election.election_id }}">
                     <button type="submit" class="secondary-btn">{% if voting_open %}Close Voting{% else %}Open Voting{% endif %}</button>
                 </form>
             </div>

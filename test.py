@@ -21,6 +21,12 @@ class SQLTests(unittest.TestCase):
             ("S001", "test_hash", "Alex", "4A", "1"),
         )
 
+    def tearDown(self):
+        with self.connection.cursor() as cursor:
+            cursor.execute("DROP TEMPORARY TABLE IF EXISTS test_voters")
+        self.connection.commit()
+        self.connection.close()
+
     def test_select_voter(self):
         self.cursor.execute(
             "SELECT name, has_voted FROM test_voters WHERE sid = %s", ("S001",)

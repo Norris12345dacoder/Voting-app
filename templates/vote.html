@@ -12,9 +12,13 @@
 </nav>
 
 <main class="page-wrap page-stack">
+    <section class="panel">
+        {% include "_election_selector.html" %}
+    </section>
     <section class="panel narrow-panel vote-panel reveal-card">
         <span class="eyebrow">Secure Ballot</span>
         <h2>Cast Your Vote</h2>
+        <p>Election: {{ election.title }}</p>
         <p>Fill your ranked ballot from top to bottom: 1st choice, 2nd choice, and so on, or cast a blank vote.</p>
 
         <div class="status-banner {% if can_vote %}status-banner-open{% else %}status-banner-closed{% endif %}">
@@ -27,6 +31,7 @@
 
         {% if can_vote %}
         <form method="post" class="stacked-form" id="rankedVoteForm">
+            <input type="hidden" name="election_id" value="{{ election.election_id }}">
             <input type="hidden" name="ranked_choices" id="ranked_choices" value="">
 
             <label class="blank-vote-toggle">

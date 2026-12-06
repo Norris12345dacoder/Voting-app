@@ -49,7 +49,7 @@ Quick context for the whole file:
 - 39: `(blank)`
 - 40: `OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")` - Retrieves the API key for OpenRouter, used for essay generation.
 - 41: `OPENROUTER_API_BASE = os.environ.get("OPENROUTER_API_BASE", "https://openrouter.ai/api/v1").rstrip("/")` - Retrieves and cleans the base URL for OpenRouter API requests.
-- 42: `OPENROUTER_ESSAY_MODEL = os.environ.get("OPENROUTER_ESSAY_MODEL", "mistralai/mistral-large")` - Specifies which AI model to use for generating candidate essays.
+- 42: `OPENROUTER_ESSAY_MODEL = os.environ.get("OPENROUTER_ESSAY_MODEL", "mistralai/mistral-large-2512")` - Specifies which AI model to use for generating candidate essays.
 - 43: `OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")` - Retrieves the API key for OpenAI, used for the SQL query assistant.
 - 44: `OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")` - Retrieves and cleans the base URL for OpenAI-compatible API requests.
 - 45: `AI_SQL_MODEL = os.environ.get("AI_SQL_MODEL", "gpt-4.1-mini")` - Specifies the AI model used to translate admin questions into SQL.

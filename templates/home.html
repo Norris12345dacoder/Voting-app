@@ -12,10 +12,14 @@
 </nav>
 
 <main class="page-wrap page-stack">
+    <section class="panel">
+        {% include "_election_selector.html" %}
+    </section>
     <section class="hero-card hero-spotlight">
         <div class="hero-copy">
             <span class="eyebrow">Student Voting Portal</span>
             <h1>Welcome, {{ voter.name }}.</h1>
+            <p>Selected election: {{ election.title }}</p>
             <p>
                 Review each candidate, compare what they stand for, and submit one clear vote with confidence.
             </p>
@@ -23,7 +27,7 @@
                 <span class="status-pill {% if election_open %}status-open{% else %}status-closed{% endif %}">
                     Voting {% if election_open %}Open{% else %}Closed{% endif %}
                 </span>
-                <span class="status-pill">One vote per student</span>
+                <span class="status-pill">One vote per student per election</span>
             </div>
             <div class="hero-actions">
                 <a class="primary-btn" href="{{ url_for('candidates') }}">Review Candidates</a>
@@ -35,7 +39,7 @@
             <div class="feature-card floating-card delay-1">
                 <span class="feature-step">1</span>
                 <strong>Explore the candidates</strong>
-                <p>Read chairperson profiles, campaign teams, academics, and achievements.</p>
+                <p>Read candidate profiles, campaign teams, academics, and achievements.</p>
             </div>
             <div class="feature-card floating-card delay-2">
                 <span class="feature-step">2</span>
