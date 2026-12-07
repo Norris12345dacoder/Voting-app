@@ -33,6 +33,7 @@ This project is a Flask + MariaDB school election system with Ranked-Choice Voti
 - `seed_data.sql`: Optional demo rows for local testing
 - `patch.sql`: Reference SQL for the multi-election migration
 - `templates/`: Jinja HTML templates
+- `images/favicon.png`: Shared website favicon
 - `static/style.css`: App styling
 - `docker-compose.yml`: MariaDB and phpMyAdmin services
 - `.env.example`: Environment variable template

@@ -761,7 +761,7 @@ def generate_candidate_essay(profile: dict) -> str:
 @app.before_request
 def block_requests_when_database_is_down():
     # Keep the Flask server reachable and show a friendly message if MariaDB is offline.
-    if request.endpoint in {None, "static", "database_status"}:
+    if request.endpoint in {None, "static", "database_status", "favicon"}:
         return None
     if not database_is_available():
         return (
@@ -852,6 +852,11 @@ def database_status():
         db_name=DB_CONFIG["database"],
         db_available=database_is_available(),
     )
+
+
+@app.route("/favicon.png")
+def favicon():
+    return send_from_directory(IMAGES_DIR, "favicon.png")
 
 
 @app.route("/login", methods=["GET", "POST"])
